@@ -517,7 +517,7 @@ fn street() -> Set {
         let mut y = 16.0;
         while y < h - 3.0 {
             for j in -1..=1 {
-                let lit = (i * 3 + j as usize + y as usize) % 3 != 0;
+                let lit = (i * 3 + (j + 1) as usize + y as usize) % 3 != 0;
                 k.deco("Window", [x + j as f32 * w * 0.3, y, -16.9], [4.0, 5.0, 0.2], if lit { [250, 220, 150] } else { [90, 108, 130] }, if lit { mat::NEON } else { mat::GLASS });
             }
             y += 8.5;
@@ -532,7 +532,7 @@ fn street() -> Set {
     // far side
     for (i, x) in (-3..=4).map(|i| (i, i as f32 * 30.0)) {
         k.tree(x + 8.0, 40.0, 1.2 + (i & 1) as f32 * 0.2);
-        k.wall([x, 11.0, 66.0], [26.0, 22.0, 20.0], [130 + (i * 11) as u8 % 40, 120, 124], mat::BRICK);
+        k.wall([x, 11.0, 66.0], [26.0, 22.0, 20.0], [130 + (i * 11).rem_euclid(40) as u8, 120, 124], mat::BRICK);
     }
     k.mark("left", [-34.0, -10.5], -90.0, "left along the sidewalk, looking right");
     k.mark("right", [36.0, -10.5], 90.0, "right along the sidewalk, looking left");

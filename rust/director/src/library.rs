@@ -147,6 +147,8 @@ pub struct SoundEntry {
     pub creator: String,
     /// `music`, `ambience` or `effect`.
     pub kind: String,
+    /// Made by this app rather than by a Roblox asset (see `sfx`).
+    pub synth: bool,
 }
 
 /// A catalog item characters can be dressed in.

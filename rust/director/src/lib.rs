@@ -13,5 +13,6 @@ pub mod path;
 pub mod place;
 pub mod roblox;
 pub mod sets;
+pub mod sfx;
 pub mod tools;
 pub mod validate;

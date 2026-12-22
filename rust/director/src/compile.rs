@@ -527,10 +527,14 @@ impl Work<'_> {
     }
 }
 
-/// `rbxassetid://` for a named or numbered sound.
+/// Content id for a named or numbered sound.
 pub fn sound_uri(lib: &Library, name: &str) -> Option<String> {
     let id = name.strip_prefix("asset:").or(name.strip_prefix("rbxassetid://")).and_then(|n| n.trim().parse::<u64>().ok());
-    id.or_else(|| lib.sounds.iter().find(|s| s.key.eq_ignore_ascii_case(name)).map(|s| s.id)).map(|id| format!("rbxassetid://{id}"))
+    if let Some(id) = id {
+        return Some(format!("rbxassetid://{id}"));
+    }
+    let s = lib.sounds.iter().find(|s| s.key.eq_ignore_ascii_case(name))?;
+    Some(if s.synth { crate::sfx::uri(&s.key) } else { format!("rbxassetid://{}", s.id) })
 }
 
 pub const EFFECTS: &[&str] = &["rain", "snow", "leaves", "dust", "confetti", "sparkles", "shake", "flash", "spotlight"];

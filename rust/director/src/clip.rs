@@ -59,6 +59,9 @@ pub fn read_dom(bytes: &[u8]) -> Result<WeakDom, String> {
 
 /// The number at the end of `rbxassetid://123` or `...asset/?id=123`.
 pub fn asset_id(uri: &str) -> Option<u64> {
+    if uri.starts_with("rbxasset://") || uri.starts_with("rbxtemp://") {
+        return None;
+    }
     let digits: String = uri.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
     digits.chars().rev().collect::<String>().parse().ok()
 }
@@ -191,7 +194,9 @@ pub fn find(dom: &WeakDom) -> Vec<Found> {
         if i.class == "KeyframeSequence" || i.class == "CurveAnimation" {
             out.push(Found::Clip { name: i.name.clone(), node: i.referent(), info: sequence_info(dom, i) });
         } else if i.class == "Animation" {
-            if let Some(id) = uri(i, "AnimationId").and_then(|u| asset_id(&u)) {
+            // (newer files keep the link in a Content property instead)
+            let link = uri(i, "AnimationId").or_else(|| i.properties.keys().find_map(|k| uri(i, k).filter(|u| asset_id(u).is_some())));
+            if let Some(id) = link.and_then(|u| asset_id(&u)) {
                 // Animation packs keep "walk"/"run" on the parent folder.
                 let name = match dom.get_by_ref(i.parent()) {
                     Some(p) if p.class == "StringValue" => format!("{} {}", p.name, i.name),

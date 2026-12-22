@@ -1,0 +1,23 @@
+# Rebuilds library/library.json from Roblox. The result is attached to the
+# commit's check run as a blob; commit it by hand after a look.
+name: harvest
+on:
+  workflow_dispatch:
+  push:
+    paths: [rust/director/examples/harvest.rs]
+permissions:
+  contents: write
+  checks: write
+jobs:
+  harvest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: rust, key: director }
+      - run: cd rust && cargo run --release -p reel-director --example harvest -- ../library.json 2>&1 | tee ../out.txt; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: sed -n '/^## defaults/,$p' out.txt > h.txt; [ -s h.txt ] || cp out.txt h.txt; bash tools/ci-report.sh harvest h.txt library.json
+        env: { GH_TOKEN: "${{ github.token }}" }
