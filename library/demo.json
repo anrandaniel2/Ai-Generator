@@ -11,6 +11,7 @@
     "kind": "outfit",
     "shirt": 607785314,
     "pants": 398633812,
+    "face": 7074764,
     "hair": [
      1772336109
     ],
@@ -29,9 +30,12 @@
    "scale": 0.95,
    "avatar": {
     "kind": "outfit",
-    "shirt": 398633584,
-    "pants": 398635338,
-    "hair": [],
+    "shirt": 398634295,
+    "pants": 144076512,
+    "face": 144075659,
+    "hair": [
+     9244150641
+    ],
     "hats": [],
     "skin": [
      180,
@@ -49,10 +53,11 @@
     "kind": "outfit",
     "shirt": 382538059,
     "pants": 382537569,
-    "hair": [],
-    "hats": [
-     607702162
+    "face": 209995366,
+    "hair": [
+     376524487
     ],
+    "hats": [],
     "skin": [
      234,
      184,
@@ -68,13 +73,16 @@
    "avatar": {
     "kind": "outfit",
     "shirt": 4047886060,
-    "pants": 144076760,
-    "hair": [],
+    "pants": 398634487,
+    "face": 616381207,
+    "hair": [
+     2956239660
+    ],
     "hats": [],
     "skin": [
-     204,
-     142,
-     105
+     245,
+     205,
+     170
     ]
    }
   },
@@ -85,16 +93,17 @@
    "scale": 1.0,
    "avatar": {
     "kind": "outfit",
-    "shirt": 144076436,
-    "pants": 144076760,
+    "shirt": 855776103,
+    "pants": 382537806,
+    "face": 144075659,
     "hair": [],
     "hats": [
-     376526673
+     607702162
     ],
     "skin": [
-     234,
-     184,
-     146
+     160,
+     110,
+     75
     ]
    }
   },
@@ -107,10 +116,11 @@
     "kind": "outfit",
     "shirt": 398635081,
     "pants": 398633812,
-    "hair": [],
-    "hats": [
-     376527500
+    "face": 144075659,
+    "hair": [
+     62724852
     ],
+    "hats": [],
     "skin": [
      234,
      184,
@@ -190,9 +200,15 @@
     },
     {
      "character": "max",
+     "animation_id": 4940561610,
+     "start": 10.0,
+     "duration": 4.6
+    },
+    {
+     "character": "mia",
      "animation_id": 10713992055,
-     "start": 10.2,
-     "duration": 3.6
+     "start": 1,
+     "duration": 13
     }
    ],
    "cameras": [
@@ -272,8 +288,15 @@
      "sound": "chatter",
      "start": 2,
      "duration": 9,
-     "volume": 0.25,
+     "volume": 0.2,
      "looped": true
+    },
+    {
+     "sound": "music_school",
+     "start": 0,
+     "duration": 11.5,
+     "volume": 0.3,
+     "looped": false
     },
     {
      "sound": "school_bell",
@@ -386,6 +409,18 @@
      "animation_id": 10714392876,
      "start": 16.2,
      "duration": 5
+    },
+    {
+     "character": "reed",
+     "animation_id": 10714065135,
+     "start": 10.8,
+     "duration": 2
+    },
+    {
+     "character": "mia",
+     "animation_id": 10714392876,
+     "start": 9,
+     "duration": 6
     }
    ],
    "cameras": [
@@ -486,7 +521,7 @@
      "looped": false
     },
     {
-     "sound": "asset:1838635121",
+     "sound": "music_sad",
      "start": 12,
      "duration": 10,
      "volume": 0.35,
@@ -557,9 +592,9 @@
     },
     {
      "character": "leo",
-     "animation_id": 507771019,
+     "animation_id": 10714371274,
      "start": 15,
-     "duration": 6.6
+     "duration": 6.8
     }
    ],
    "cameras": [
@@ -643,7 +678,7 @@
      "looped": false
     },
     {
-     "sound": "asset:1838635121",
+     "sound": "music_sad",
      "start": 0,
      "duration": 12,
      "volume": 0.3,
@@ -736,9 +771,15 @@
     },
     {
      "character": "leo",
-     "animation_id": 507771019,
+     "animation_id": 10714336041,
      "start": 10.4,
-     "duration": 10.6
+     "duration": 5.4
+    },
+    {
+     "character": "leo",
+     "animation_id": 10714003221,
+     "start": 15.8,
+     "duration": 5.6
     },
     {
      "character": "max",
@@ -754,7 +795,7 @@
     },
     {
      "character": "mia",
-     "animation_id": 10714356920,
+     "animation_id": 5895324424,
      "start": 18.8,
      "duration": 7.6
     },
@@ -769,6 +810,12 @@
      "animation_id": 10713966026,
      "start": 20,
      "duration": 6
+    },
+    {
+     "character": "ben",
+     "animation_id": 129423030,
+     "start": 19.6,
+     "duration": 7
     }
    ],
    "cameras": [
@@ -863,7 +910,7 @@
      "looped": false
     },
     {
-     "sound": "asset:1838635121",
+     "sound": "music_dance_3",
      "start": 10.4,
      "duration": 16.6,
      "volume": 0.45,
@@ -1119,10 +1166,10 @@
      "looped": true
     },
     {
-     "sound": "asset:1838635121",
-     "start": 8,
-     "duration": 10,
-     "volume": 0.35,
+     "sound": "music_hopeful_3",
+     "start": 7,
+     "duration": 11,
+     "volume": 0.4,
      "looped": false
     },
     {

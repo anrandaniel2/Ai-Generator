@@ -6,4 +6,4 @@ reel=$PWD/rust/target/release/reel
 mkdir -p film
 $reel check library/demo.json
 export RUSTUDIO_AUTO_QUALITY_LEVEL=10
-$reel shots library/demo.json film ${SHOTS:-1,3,6} --size 960x540
+$reel shots library/demo.json film ${SHOTS:-1,5,9,11.5,17,20.5,25,28,33,38,43,48,55,61,66,72,80,84,88,94,98,102} --size 640x360
