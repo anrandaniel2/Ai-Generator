@@ -18,6 +18,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 [target.'cfg(target_os = "android")'.dependencies]
 rustudio-core = { path = "../../third_party/rustudio/crates/rustudio-core" }
 egui-wgpu = "0.36"
+# (egui's window crate is in Rustudio's graph and won't build without a glue)
+android-activity = { version = "0.6", features = ["native-activity"] }
 jni-sys = "0.3"
 ndk = { version = "0.9", default-features = false, features = ["rwh_06"] }
 ndk-context = "0.1"

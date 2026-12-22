@@ -87,6 +87,10 @@ pub unsafe extern "C" fn Java_io_github_anrandaniel2_blockreel_Native_call(env: 
     answer(env, || app()?.call(&String::from_utf8_lossy(&op), &serde_json::from_slice(&args).map_err(|e| e.to_string())?))
 }
 
+/// android-activity refers to this by name; our activity is Kotlin's.
+#[no_mangle]
+fn android_main(_: android_activity::AndroidApp) {}
+
 struct Window(NativeWindow);
 
 impl HasWindowHandle for Window {
