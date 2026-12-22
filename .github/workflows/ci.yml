@@ -22,3 +22,20 @@ jobs:
       - if: always()
         run: bash tools/ci-report.sh director out.txt
         env: { GH_TOKEN: "${{ github.token }}" }
+  film:
+    # Renders the demo in the engine, on a software GPU.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libasound2-dev libudev-dev mesa-vulkan-drivers ffmpeg >/dev/null
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: rust, key: stage }
+      - uses: actions/cache@v4
+        with: { path: "~/.local/share/rustudio\n~/.cache/rustudio", key: "content-${{ github.run_id }}", restore-keys: content- }
+      - name: build and film
+        run: bash tools/ci-film.sh 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' out.txt > o.txt; bash tools/ci-report.sh film o.txt $(ls film/* 2>/dev/null)
+        env: { GH_TOKEN: "${{ github.token }}" }

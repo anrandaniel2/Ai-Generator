@@ -1,0 +1,9 @@
+#!/bin/bash
+# Builds the engine host, tests it, and films the demo.
+set -e
+(cd rust && cargo test --release -p reel-stage 2>&1 && cargo build --release -p reel-stage 2>&1)
+reel=$PWD/rust/target/release/reel
+mkdir -p film
+$reel check library/demo.json
+export RUSTUDIO_AUTO_QUALITY_LEVEL=10
+$reel shots library/demo.json film ${SHOTS:-1,3,6} --size 960x540

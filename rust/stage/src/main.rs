@@ -1,0 +1,198 @@
+//! The film on the command line.
+//!
+//!   reel check   PROJECT.json
+//!   reel build   PROJECT.json OUT.rbxl
+//!   reel shots   PROJECT.json OUT_DIR T,T,...
+//!   reel render  PROJECT.json OUT.mp4 [--fps N] [--size WxH]     (needs ffmpeg)
+//!   reel preview ID|FILE OUT_DIR [R15|R6]
+//!   reel direct  STORY.txt PROJECT.json       (needs NVIDIA_API_KEY)
+//!   reel mcp     PROJECT.json                 (JSON-RPC lines on stdin/stdout)
+
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::process::{exit, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use reel_director::{agent, library::Library, mcp, model::{Project, Rig}, net::Web, place, tools::Studio, validate};
+use reel_stage::{engine, mix, Engine, EngineAssets, Stage};
+
+fn die(e: impl std::fmt::Display) -> ! {
+    eprintln!("reel: {e}");
+    exit(1)
+}
+
+fn library() -> Library {
+    let mut l = Library::from_json(include_bytes!("../../../library/library.json")).unwrap_or_else(|e| die(e));
+    if let Ok(extra) = std::fs::read("library.local.json") {
+        for e in Library::from_json(&extra).unwrap_or_else(|e| die(e)).entries {
+            l.merge(e);
+        }
+    }
+    l
+}
+
+fn load(path: &str) -> (Project, PathBuf) {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| die(format!("{path}: {e}")));
+    let p = serde_json::from_slice(&bytes).unwrap_or_else(|e| die(format!("{path}: {e}")));
+    (p, Path::new(path).parent().unwrap_or(Path::new(".")).to_path_buf())
+}
+
+fn build(p: &Project, dir: &Path) -> place::Built {
+    let b = place::build(p, &library(), dir).unwrap_or_else(|e| die(e));
+    for n in &b.compiled.notes {
+        eprintln!("note: {n}");
+    }
+    if !b.compiled.problems.is_empty() {
+        die(b.compiled.problems.join("\n"));
+    }
+    b
+}
+
+fn stage(size: [u32; 2], place: &[u8], fps: u32) -> Stage {
+    std::env::set_var("RUSTUDIO_NO_AUDIO", "1");
+    engine::install_content(&|l| eprintln!("{l}")).unwrap_or_else(|e| die(e));
+    let mut s = Stage::new(size).unwrap_or_else(|e| die(e));
+    eprintln!("GPU: {}", s.gpu());
+    let t = Instant::now();
+    s.open(place, &std::env::temp_dir().join("reel"), Some(1.0 / fps as f32)).unwrap_or_else(|e| die(e));
+    s.set("ReelPlaying", "false");
+    let r = s.wait_ready(Duration::from_secs(300), |_| true);
+    for e in s.errors() {
+        eprintln!("engine: {e}");
+    }
+    r.unwrap_or_else(|e| die(e));
+    eprintln!("ready after {:.1}s, {:.1}s long; animations missing: [{}]", t.elapsed().as_secs_f32(), s.number("ReelLength"), s.text("ReelMissing"));
+    s
+}
+
+fn report(s: &mut Stage) {
+    for e in s.errors() {
+        eprintln!("engine: {e}");
+    }
+    if !s.text("ReelError").is_empty() {
+        eprintln!("film: {}", s.text("ReelError"));
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let flag = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1).cloned());
+    let size = flag("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1280u32, 720]);
+    let fps: u32 = flag("--fps").and_then(|v| v.parse().ok()).unwrap_or(30);
+    let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or_else(|| die("missing argument; see the top of main.rs"));
+    match arg(0) {
+        "check" => {
+            let (p, _) = load(arg(1));
+            let r = validate::check(&p, &library());
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+            exit(!r.problems.is_empty() as i32)
+        }
+        "build" => {
+            let (p, dir) = load(arg(1));
+            std::fs::write(arg(2), build(&p, &dir).bytes).unwrap_or_else(|e| die(e));
+        }
+        "shots" => {
+            let (p, dir) = load(arg(1));
+            let b = build(&p, &dir);
+            let mut s = stage(size, &b.bytes, fps);
+            std::fs::create_dir_all(arg(2)).unwrap_or_else(|e| die(e));
+            for t in arg(3).split(',').filter_map(|t| t.trim().parse::<f32>().ok()) {
+                s.show(t, Duration::from_secs(60));
+                // particles and exposure need a moment
+                for _ in 0..12 {
+                    s.frame();
+                }
+                let f = format!("{}/{t:07.2}.png", arg(2));
+                std::fs::write(&f, s.png().unwrap_or_else(|e| die(e))).unwrap_or_else(|e| die(e));
+                eprintln!("{f} {}", s.text("ReelScene"));
+            }
+            report(&mut s);
+        }
+        "render" => {
+            let (p, dir) = load(arg(1));
+            let b = build(&p, &dir);
+            let (sound, lost) = mix::mix(&b.compiled, mix::fetch);
+            for l in lost {
+                eprintln!("no sound: {l}");
+            }
+            let wav = std::env::temp_dir().join("reel-mix.wav");
+            std::fs::write(&wav, mix::wav(&sound)).unwrap_or_else(|e| die(e));
+            let mut s = stage(size, &b.bytes, fps);
+            engine::warm(&mut s);
+            report(&mut s);
+            let mut ff = Command::new("ffmpeg")
+                .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{}x{}", size[0], size[1]), "-r", &fps.to_string(), "-i", "-", "-i"])
+                .arg(&wav)
+                .args(["-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-shortest", arg(2)])
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap_or_else(|e| die(format!("ffmpeg: {e}")));
+            let mut pipe = ff.stdin.take().unwrap();
+            let n = (s.number("ReelLength") * fps as f32) as u32;
+            let t0 = Instant::now();
+            for i in 0..n {
+                s.set("ReelSeek", &format!("{}", i as f64 / fps as f64));
+                s.frame();
+                pipe.write_all(&s.pixels().unwrap_or_else(|e| die(e))).unwrap_or_else(|e| die(e));
+                if i % 60 == 0 {
+                    eprintln!("frame {i}/{n}, {:.0}s", t0.elapsed().as_secs_f32());
+                }
+            }
+            drop(pipe);
+            report(&mut s);
+            if !ff.wait().is_ok_and(|s| s.success()) {
+                die("ffmpeg failed");
+            }
+        }
+        "preview" => {
+            let lib = library();
+            let rig = if args.get(3).is_some_and(|r| r == "R6") { Rig::R6 } else { Rig::R15 };
+            let e = lib.get(arg(1).parse().unwrap_or(0)).cloned().unwrap_or_else(|| die("not in the library"));
+            let place = place::preview(&e, rig, 1.0, true, None, Path::new(".")).unwrap_or_else(|e| die(e));
+            let mut s = stage([480, 480], &place, fps);
+            std::fs::create_dir_all(arg(2)).unwrap_or_else(|e| die(e));
+            for i in 0..4 {
+                s.show(e.info.duration.max(1.0) * i as f32 / 4.0, Duration::from_secs(60));
+                std::fs::write(format!("{}/{}-{rig:?}-{i}.png", arg(2), e.id), s.png().unwrap_or_else(|e| die(e))).unwrap_or_else(|e| die(e));
+            }
+            report(&mut s);
+        }
+        "direct" => {
+            let story = std::fs::read_to_string(arg(1)).unwrap_or_else(|e| die(e));
+            let cfg = agent::Config {
+                key: std::env::var("NVIDIA_API_KEY").unwrap_or_default(),
+                model: std::env::var("NIM_MODEL").unwrap_or_else(|_| agent::DEFAULT_MODEL.into()),
+                ..Default::default()
+            };
+            let dir = Path::new(arg(2)).parent().unwrap_or(Path::new(".")).to_path_buf();
+            let mut st = Studio::new(Project::default(), library(), dir, Arc::new(Web::default()), Arc::new(EngineAssets));
+            std::env::set_var("RUSTUDIO_NO_AUDIO", "1");
+            st.engine = Some(Arc::new(Engine::start(engine::Options { scratch: std::env::temp_dir().join("reel"), account: false, size: [960, 540] })));
+            let r = agent::direct(&cfg, &mut st, None, &story, &mut |e| {
+                eprintln!("{}", serde_json::to_string(&e).unwrap());
+                true
+            });
+            std::fs::write(arg(2), serde_json::to_string_pretty(&st.project).unwrap()).unwrap_or_else(|e| die(e));
+            r.unwrap_or_else(|e| die(e));
+        }
+        "mcp" => {
+            let path = arg(1).to_string();
+            let (p, dir) = if Path::new(&path).exists() { load(&path) } else { (Project::default(), PathBuf::from(".")) };
+            let mut st = Studio::new(p, library(), dir, Arc::new(Web::default()), Arc::new(EngineAssets));
+            std::env::set_var("RUSTUDIO_NO_AUDIO", "1");
+            st.engine = Some(Arc::new(Engine::start(engine::Options { scratch: std::env::temp_dir().join("reel"), account: false, size: [960, 540] })));
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                let Ok(msg) = serde_json::from_str(&line) else { continue };
+                let before = st.project.clone();
+                if let Some(r) = mcp::handle(&mut st, &msg) {
+                    println!("{r}");
+                }
+                if st.project != before {
+                    std::fs::write(&path, serde_json::to_string_pretty(&st.project).unwrap()).unwrap_or_else(|e| die(e));
+                }
+            }
+        }
+        other => die(format!("no command '{other}'")),
+    }
+}

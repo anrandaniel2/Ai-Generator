@@ -1,5 +1,30 @@
 [package]
-name="reel-stage"
-version.workspace=true
-edition.workspace=true
-license.workspace=true
+name = "reel-stage"
+description = "Plays and films BlockReel projects in Rustudio's engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+reel-director = { path = "../director" }
+rustudio-core = { path = "../../third_party/rustudio/crates/rustudio-core" }
+rustudio-engine = { path = "../../third_party/rustudio/crates/rustudio-engine" }
+rustudio-render = { path = "../../third_party/rustudio/crates/rustudio-render" }
+rustudio-player = { path = "../../third_party/rustudio/crates/rustudio-player" }
+rustudio-account = { path = "../../third_party/rustudio/crates/rustudio-account" }
+rbx_dom_weak = "4"
+egui = "0.36"
+egui-wgpu = "0.36"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+pollster = "1"
+raw-window-handle = "0.6"
+rodio = { version = "0.23", default-features = false, features = ["playback", "vorbis", "mp3", "wav", "flac"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false }
+
+[[bin]]
+name = "reel"
+path = "src/main.rs"
