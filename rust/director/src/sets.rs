@@ -608,7 +608,7 @@ fn forest() -> Set {
     let mut n = 0u32;
     for gx in -9i32..=9 {
         for gz in -9i32..=9 {
-            n = n.wrapping_mul(1103515245).wrapping_add(12345 + (gx * 31 + gz) as u32);
+            n = n.wrapping_mul(1103515245).wrapping_add((12345 + gx * 31 + gz) as u32);
             let (jx, jz) = ((n >> 16) % 9, (n >> 20) % 9);
             let (x, z) = (gx as f32 * 15.0 + jx as f32 - 4.0, gz as f32 * 15.0 + jz as f32 - 4.0);
             // keep the trail and the clearing open
