@@ -140,7 +140,10 @@ impl Stage {
     pub fn attach(&mut self, handle: Option<(wgpu::SurfaceTarget<'static>, [u32; 2])>) -> Result<(), String> {
         self.window = None;
         let Some((to, size)) = handle else { return Ok(()) };
-        let surface = self.instance.create_surface(to).map_err(|e| e.to_string())?;
+        // (wgpu panics when Android still holds the last surface of a window)
+        let surface = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.instance.create_surface(to)))
+            .map_err(|_| "the window isn't free yet".to_string())?
+            .map_err(|e| e.to_string())?;
         let caps = surface.get_capabilities(&self.rs.adapter);
         let mut config = surface.get_default_config(&self.rs.adapter, size[0].max(1), size[1].max(1)).ok_or("this GPU can't draw to the window")?;
         // The frame is already gamma-encoded: an sRGB surface would do it twice.

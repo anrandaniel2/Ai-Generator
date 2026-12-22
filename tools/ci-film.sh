@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the engine host, tests it, and films the demo.
 set -e
-(cd rust && cargo test --release -p reel-stage 2>&1 && cargo build --release -p reel-stage 2>&1)
+(cd rust && cargo test --release -p reel-stage -p reel-android 2>&1 && cargo build --release -p reel-stage 2>&1)
 reel=$PWD/rust/target/release/reel
 mkdir -p film
 $reel check library/demo.json

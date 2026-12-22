@@ -85,6 +85,8 @@ pub struct Studio {
     pub engine: Option<Arc<dyn Engine>>,
     /// Asks the user about a tool under `Permission::Ask`.
     pub approve: Option<Box<dyn Fn(&str, &Value) -> bool + Send>>,
+    /// Told of the project after every change a tool made.
+    pub changed: Option<Box<dyn Fn(&Project) + Send>>,
     pub finished: bool,
     /// The engine shows the project as it is now.
     opened: bool,
@@ -306,7 +308,7 @@ pub fn brief(e: &AnimationEntry) -> Value {
 
 impl Studio {
     pub fn new(project: Project, library: Library, dir: PathBuf, http: Arc<dyn Http>, assets: Arc<dyn Assets>) -> Self {
-        Studio { project, library, dir, permissions: Default::default(), http, assets, engine: None, approve: None, finished: false, opened: false }
+        Studio { project, library, dir, permissions: Default::default(), http, assets, engine: None, approve: None, changed: None, finished: false, opened: false }
     }
 
     /// Runs a tool, permission first.
@@ -331,7 +333,11 @@ impl Studio {
         if tool.group == Group::Edit {
             self.opened = false;
         }
-        self.run(name, args)
+        let r = self.run(name, args);
+        if let (Group::Edit | Group::Network, Some(tell)) = (tool.group, &self.changed) {
+            tell(&self.project);
+        }
+        r
     }
 
     fn scene_mut(&mut self, args: &Value) -> Result<&mut Scene, String> {

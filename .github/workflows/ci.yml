@@ -39,3 +39,23 @@ jobs:
       - if: always()
         run: grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' out.txt > o.txt; bash tools/ci-report.sh film o.txt $(ls film/* 2>/dev/null)
         env: { GH_TOKEN: "${{ github.token }}" }
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - run: rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14.3" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: rust, key: apk }
+      - name: build
+        run: bash tools/ci-apk.sh 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' out.txt > o.txt; bash tools/ci-report.sh apk o.txt
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: blockreel-apk, path: android/app/build/outputs/apk/*/*.apk }

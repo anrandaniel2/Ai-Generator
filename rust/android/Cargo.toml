@@ -1,5 +1,25 @@
 [package]
-name="reel-android"
-version.workspace=true
-edition.workspace=true
-license.workspace=true
+name = "reel-android"
+description = "What BlockReel's Kotlin app calls: projects, library, director, engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "blockreel"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+reel-director = { path = "../director" }
+reel-stage = { path = "../stage" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+rustudio-core = { path = "../../third_party/rustudio/crates/rustudio-core" }
+egui-wgpu = "0.36"
+jni-sys = "0.3"
+ndk = { version = "0.9", default-features = false, features = ["rwh_06"] }
+ndk-context = "0.1"
+raw-window-handle = "0.6"
+log = "0.4"
