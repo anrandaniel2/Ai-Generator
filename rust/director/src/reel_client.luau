@@ -1,0 +1,654 @@
+-- Performs the film: poses the cast, moves the camera, and shows lines,
+-- sounds and effects for the current time. The host (BlockReel) drives it
+-- through attributes of Workspace; on its own it plays from the start.
+--   ReelPlaying  boolean   running or paused
+--   ReelSeek     number    jump there (cleared when done)
+--   ReelTime     number    where it is
+--   ReelReady    boolean   everyone and everything has loaded
+--   ReelOrbit    number    preview: degrees to turn around the subject
+--   ReelZoom     number    preview: distance factor
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Http = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+local KSP = game:GetService("KeyframeSequenceProvider")
+local reel = game:GetService("ReplicatedStorage"):WaitForChild("Reel")
+local Lib = require(reel:WaitForChild("ReelLib"))
+
+pcall(function()
+	game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.All, false)
+end)
+
+local scenes = {}
+for _, v in reel:WaitForChild("Scenes"):GetChildren() do
+	table.insert(scenes, v)
+end
+table.sort(scenes, function(a, b)
+	return a.Name < b.Name
+end)
+for i, v in scenes do
+	scenes[i] = Http:JSONDecode(v.Value)
+	for _, a in scenes[i].actors do
+		Lib.prepare(a.motion)
+	end
+end
+local clips = Http:JSONDecode(reel:WaitForChild("Clips").Value)
+local total = 0
+for _, s in scenes do
+	total = math.max(total, s.t0 + s.dur)
+end
+workspace:SetAttribute("ReelLength", total)
+
+-- Screen -------------------------------------------------------------------
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "Reel"
+gui.IgnoreGuiInset = true
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 10
+local function frame(props)
+	local f = Instance.new("Frame")
+	f.BorderSizePixel = 0
+	for k, v in props do
+		f[k] = v
+	end
+	f.Parent = gui
+	return f
+end
+local function label(props)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.TextColor3 = Color3.new(1, 1, 1)
+	l.TextStrokeColor3 = Color3.new(0, 0, 0)
+	l.Font = Enum.Font.GothamBold
+	l.TextScaled = true
+	l.TextWrapped = true
+	for k, v in props do
+		l[k] = v
+	end
+	l.Parent = gui
+	return l
+end
+local speaker = label({ Size = UDim2.fromScale(0.6, 0.042), Position = UDim2.fromScale(0.2, 0.795), TextStrokeTransparency = 0.4, TextColor3 = Color3.fromRGB(255, 214, 102), ZIndex = 4 })
+local words = label({ Size = UDim2.fromScale(0.72, 0.085), Position = UDim2.fromScale(0.14, 0.84), TextStrokeTransparency = 0.3, ZIndex = 4, TextYAlignment = Enum.TextYAlignment.Top })
+local limit = Instance.new("UITextSizeConstraint")
+limit.MaxTextSize = 34
+limit.Parent = words
+local title = label({ Size = UDim2.fromScale(0.8, 0.12), Position = UDim2.fromScale(0.1, 0.42), ZIndex = 6, TextTransparency = 1 })
+local curtain = frame({ Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), ZIndex = 5 })
+gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
+
+-- Cast ---------------------------------------------------------------------
+
+while workspace:GetAttribute("ReelCast") == nil do
+	task.wait(0.05)
+end
+local actors = {}
+for _, m in workspace:WaitForChild("Actors"):GetChildren() do
+	local hum = m:FindFirstChildOfClass("Humanoid")
+	local root = m:FindFirstChild("HumanoidRootPart")
+	if hum and root then
+		local r15 = hum.RigType == Enum.HumanoidRigType.R15
+		actors[m.Name] = {
+			model = m,
+			root = root,
+			head = m:FindFirstChild("Head"),
+			animator = hum:FindFirstChildOfClass("Animator"),
+			stand = r15 and hum.HipHeight + root.Size.Y / 2 or 3,
+			sit = r15 and root.Size.Y / 2 + 0.42 * hum.HipHeight / 2 or 1.5,
+			r15 = r15,
+			tracks = {},
+		}
+	end
+end
+
+-- Animations ---------------------------------------------------------------
+
+local LOWER = {
+	Torso = true, ["Left Leg"] = true, ["Right Leg"] = true,
+	LowerTorso = true,
+	LeftUpperLeg = true, LeftLowerLeg = true, LeftFoot = true,
+	RightUpperLeg = true, RightLowerLeg = true, RightFoot = true,
+}
+local uris = {}
+
+-- The clip with its legs and hips silenced, for playing over a sit or walk.
+local function upper_only(uri, source)
+	local seq = source or KSP:GetKeyframeSequenceAsync(uri)
+	seq = seq:Clone()
+	for _, p in seq:GetDescendants() do
+		if p:IsA("Pose") and LOWER[p.Name] then
+			p.Weight = 0
+		end
+	end
+	return KSP:RegisterKeyframeSequence(seq)
+end
+
+local function uri_of(id, upper)
+	local key = id .. (upper and "u" or "")
+	if uris[key] then
+		return uris[key]
+	end
+	local entry = clips[tostring(id)]
+	local uri = entry and entry.uri or "rbxassetid://" .. id
+	local source = nil
+	if string.sub(uri, 1, 6) == "local:" then
+		source = reel:FindFirstChild("clip_" .. string.sub(uri, 7))
+		uri = KSP:RegisterKeyframeSequence(source)
+	end
+	if upper then
+		local ok, r = pcall(upper_only, uri, source)
+		if ok then
+			uri = r
+		else
+			warn("Reel: animation " .. id .. " plays on the whole body: " .. tostring(r))
+		end
+	end
+	uris[key] = uri
+	return uri
+end
+
+local function track(actor, c)
+	local key = c.id .. (c.upper and "u" or "") .. c.pri
+	local t = actor.tracks[key]
+	if not t then
+		local a = Instance.new("Animation")
+		a.AnimationId = uri_of(c.id, c.upper)
+		t = actor.animator:LoadAnimation(a)
+		t.Priority = Enum.AnimationPriority[c.pri]
+		t.Looped = true
+		actor.tracks[key] = t
+	end
+	return t, key
+end
+
+local function pose(actor, a, t, x0)
+	local px, pz = Lib.position(a.motion, t)
+	local sit, seat = Lib.sitting(a.motion, t)
+	local y = actor.stand + (seat + actor.sit - actor.stand) * sit
+	actor.root.CFrame = CFrame.new(px + x0, y, pz) * CFrame.Angles(0, Lib.facing(a.motion, t), 0)
+	local want = {}
+	for _, c in a.clips do
+		local tr, key = track(actor, c)
+		local len = tr.Length > 0 and tr.Length or c.len
+		local w, at = Lib.clip(c, a.motion, t, len)
+		-- the same clip twice in a scene shares a track: the live one wins
+		if w > 0.001 and (not want[key] or want[key][2] < w) then
+			want[key] = { tr, w, at }
+		end
+	end
+	for key, tr in actor.tracks do
+		local v = want[key]
+		if v then
+			if not tr.IsPlaying then
+				tr:Play(0, v[2], 0)
+			end
+			tr:AdjustWeight(v[2], 0)
+			tr:AdjustSpeed(0)
+			tr.TimePosition = v[3]
+		elseif tr.IsPlaying then
+			tr:Stop(0)
+		end
+	end
+end
+
+-- Everything is loaded before the film starts: a pose that arrives late
+-- would show as a T-pose.
+local missing = {}
+for _, s in scenes do
+	for _, a in s.actors do
+		local actor = actors[a.id]
+		if actor then
+			for _, c in a.clips do
+				local ok, e = pcall(track, actor, c)
+				if not ok then
+					missing[c.id] = tostring(e)
+				end
+			end
+		end
+	end
+end
+local deadline = os.clock() + 25
+local function loading()
+	for _, actor in actors do
+		for _, t in actor.tracks do
+			if t.Length == 0 then
+				return true
+			end
+		end
+	end
+	return false
+end
+while loading() and os.clock() < deadline do
+	task.wait(0.1)
+end
+for _, s in scenes do
+	for _, a in s.actors do
+		for _, c in a.clips do
+			local actor = actors[a.id]
+			if actor then
+				local t = track(actor, c)
+				if t.Length == 0 then
+					missing[c.id] = "didn't load"
+				end
+			end
+		end
+	end
+end
+local lost = {}
+for id in missing do
+	table.insert(lost, tostring(id))
+end
+workspace:SetAttribute("ReelMissing", table.concat(lost, ","))
+
+-- Sounds -------------------------------------------------------------------
+
+for _, s in scenes do
+	for _, c in s.sfx do
+		local snd = Instance.new("Sound")
+		snd.SoundId = c.id
+		snd.Volume = c.vol
+		snd.Looped = c.loop
+		snd.Parent = SoundService
+		c.sound = snd
+	end
+end
+
+local function sounds(scene, t, playing)
+	for _, s in scenes do
+		for _, c in s.sfx do
+			local on = playing and s == scene and t >= c.t0 and t < c.t1
+			if on and not c.on then
+				c.on = true
+				c.sound.TimePosition = math.max(0, t - c.t0)
+				c.sound:Play()
+			elseif not on and c.on then
+				c.on = false
+				c.sound:Stop()
+			end
+			if c.on then
+				-- music leaves with the scene, not with a click
+				c.sound.Volume = c.vol * math.clamp((c.t1 - t) / 0.6, 0, 1)
+			end
+		end
+	end
+end
+
+-- Effects ------------------------------------------------------------------
+
+local WEATHER = {
+	rain = { "rbxasset://textures/particles/sparkles_main.dds", 420, 0.9, Vector3.new(0, -70, 0), 0.35, Color3.fromRGB(190, 210, 235), 6 },
+	snow = { "rbxasset://textures/particles/sparkles_main.dds", 130, 6, Vector3.new(1, -5, 0), 0.35, Color3.new(1, 1, 1), 0 },
+	leaves = { "rbxasset://textures/particles/sparkles_main.dds", 26, 7, Vector3.new(5, -4, 1), 0.5, Color3.fromRGB(226, 140, 60), 0 },
+	dust = { "rbxasset://textures/particles/smoke_main.dds", 14, 6, Vector3.new(0.6, 0.3, 0), 0.2, Color3.fromRGB(255, 236, 200), 0 },
+	confetti = { "rbxasset://textures/particles/sparkles_main.dds", 170, 5, Vector3.new(0, -7, 0), 0.4, nil, 0 },
+	sparkles = { "rbxasset://textures/particles/sparkles_main.dds", 45, 2.2, Vector3.new(0, 3, 0), 0.45, Color3.fromRGB(255, 226, 130), 0 },
+}
+local PARTY = { Color3.fromRGB(255, 92, 92), Color3.fromRGB(92, 170, 255), Color3.fromRGB(255, 214, 80), Color3.fromRGB(120, 220, 130) }
+local rigs = {}
+
+local function weather(e)
+	if rigs[e] then
+		return rigs[e]
+	end
+	local w = WEATHER[e.kind]
+	local wide = e.kind == "sparkles" and 6 or 50
+	local box = Instance.new("Part")
+	box.Name = e.kind
+	box.Anchored = true
+	box.CanCollide = false
+	box.CanQuery = false
+	box.Transparency = 1
+	box.Size = Vector3.new(wide, 1, wide)
+	local out = { box = box }
+	for i = 1, w[6] and 1 or #PARTY do
+		local p = Instance.new("ParticleEmitter")
+		p.Texture = w[1]
+		p.Rate = 0
+		p.Lifetime = NumberRange.new(w[3] * 0.8, w[3])
+		p.Speed = NumberRange.new(0)
+		p.Acceleration = e.kind == "rain" and Vector3.zero or w[4] * 0.2
+		p.VelocityInheritance = 0
+		p.EmissionDirection = w[4].Y < 0 and Enum.NormalId.Bottom or Enum.NormalId.Top
+		p.Speed = NumberRange.new(math.abs(w[4].Y) * 0.8, math.abs(w[4].Y))
+		p.SpreadAngle = Vector2.new(e.kind == "rain" and 2 or 18, e.kind == "rain" and 2 or 18)
+		p.Rotation = NumberRange.new(0, 360)
+		p.RotSpeed = NumberRange.new(-60, 60)
+		p.Size = NumberSequence.new(w[5])
+		p.Color = ColorSequence.new(w[6] or PARTY[i])
+		p.LightEmission = e.kind == "sparkles" and 0.9 or 0.2
+		p.Transparency = NumberSequence.new(e.kind == "dust" and 0.75 or 0.25)
+		pcall(function()
+			p.Squash = NumberSequence.new(w[7] * 0.4)
+		end)
+		p.Parent = box
+		table.insert(out, { p, w[2] / (w[6] and 1 or #PARTY) })
+	end
+	box.Parent = workspace
+	rigs[e] = out
+	return out
+end
+
+local function spotlight(e)
+	if rigs[e] then
+		return rigs[e]
+	end
+	local box = Instance.new("Part")
+	box.Anchored, box.CanCollide, box.CanQuery = true, false, false
+	box.Transparency = 1
+	box.Size = Vector3.one
+	local s = Instance.new("SpotLight")
+	s.Face = Enum.NormalId.Bottom
+	s.Angle = 34
+	s.Range = 40
+	s.Brightness = 0
+	s.Color = Color3.fromRGB(255, 246, 224)
+	s.Shadows = true
+	s.Parent = box
+	box.Parent = workspace
+	rigs[e] = { box = box, light = s }
+	return rigs[e]
+end
+
+local function effects(scene, t, focus)
+	local shake, flash = 0, 0
+	for _, s in scenes do
+		for _, e in s.fx do
+			local on = s == scene and t >= e.t0 and t <= e.t1
+			local edge = on and math.min(1, (t - e.t0) / 0.3, (e.t1 - t) / 0.3 + 0.01) or 0
+			if e.kind == "shake" then
+				shake += on and edge * e.k or 0
+			elseif e.kind == "flash" then
+				flash = math.max(flash, on and (1 - (t - e.t0) / math.max(e.t1 - e.t0, 0.05)) * e.k or 0)
+			elseif e.kind == "spotlight" then
+				if on or rigs[e] then
+					local r = spotlight(e)
+					r.box.CFrame = CFrame.new(s.x + e.p[1], 19, e.p[2])
+					r.light.Brightness = 9 * e.k * edge
+				end
+			elseif on or rigs[e] then
+				local r = weather(e)
+				local up = e.kind == "sparkles" and 1 or e.kind == "dust" and 3 or 17
+				local at = e.kind == "sparkles" and Vector3.new(s.x + e.p[1], 0, e.p[2]) or Vector3.new(focus.X, 0, focus.Z)
+				if on and not s.outdoors and up > 10 then
+					up = 11
+				end
+				r.box.CFrame = CFrame.new(at + Vector3.new(0, up, 0))
+				for _, p in ipairs(r) do
+					p[1].Rate = on and p[2] * e.k or 0
+				end
+			end
+		end
+	end
+	return shake, flash
+end
+
+-- Camera -------------------------------------------------------------------
+
+local camera = workspace.CurrentCamera
+local sight = RaycastParams.new()
+sight.FilterType = Enum.RaycastFilterType.Include
+
+local function anchor(scene, aim, t)
+	if aim.c then
+		for _, a in scene.actors do
+			if a.id == aim.c then
+				local x, z = Lib.position(a.motion, t)
+				local actor = actors[a.id]
+				local tall = actor and actor.stand or 3
+				local sit, seat = Lib.sitting(a.motion, t)
+				local y = tall + ((seat + (actor and actor.sit or 1.5)) - tall) * sit
+				return Vector3.new(x + scene.x, y + 1.35 * tall / 3, z), Lib.facing(a.motion, t)
+			end
+		end
+	end
+	local p = aim.p or { 0, 4, 0 }
+	return Vector3.new(p[1] + scene.x, p[2], p[3]), math.rad(aim.yaw or 180)
+end
+
+local function around(yaw, deg)
+	local a = yaw + math.rad(deg)
+	return Vector3.new(-math.sin(a), 0, -math.cos(a))
+end
+
+local function view(scene, s, t)
+	local k = Lib.smooth((t - s.t0) / math.max(s.t1 - s.t0, 0.01))
+	local moving = s.kind == "follow" or s.kind == "track"
+	local start, yaw = anchor(scene, s.a, s.t0)
+	local now, yawNow = anchor(scene, s.a, t)
+	-- A held shot stays put and turns its head; close shots go along.
+	local base = start
+	if moving then
+		base, yaw = now, yawNow
+	elseif s.dist <= 8 then
+		base = now
+	end
+	local look = now
+	local dist, angle, height = s.dist, s.angle + (workspace:GetAttribute("ReelOrbit") or 0), s.height
+	dist *= workspace:GetAttribute("ReelZoom") or 1
+	-- Wide framings look at the body, not over its head.
+	local low = math.clamp((s.dist - 5) / 12, 0, 1) * 1.6
+	if s.kind == "push_in" then
+		dist *= 1.18 - 0.42 * k
+	elseif s.kind == "pull_out" then
+		dist *= 0.75 + 0.5 * k
+	elseif s.kind == "orbit" then
+		angle += -35 + 70 * k
+	elseif s.kind == "crane_up" then
+		height += s.dist * 0.7 * k
+	elseif s.kind == "crane_down" then
+		height += s.dist * 0.7 * (1 - k)
+	end
+	local pos
+	if s.kind == "over_shoulder" and s.b then
+		local other = anchor(scene, s.b, t)
+		local line = (now - other) * Vector3.new(1, 0, 1)
+		line = line.Magnitude > 0.1 and line.Unit or Vector3.zAxis
+		local side = line:Cross(Vector3.yAxis) * (s.angle < 0 and -1 or 1)
+		pos = other - line * 3.6 + side * 1.9 + Vector3.new(0, 0.7 + height, 0)
+		low = 0
+	elseif s.b and s.kind ~= "pan" then
+		-- Both people, side on to the line between them.
+		local other = anchor(scene, s.b, t)
+		local gap = (other - now) * Vector3.new(1, 0, 1)
+		look = now:Lerp(other, 0.5)
+		local line = gap.Magnitude > 0.1 and gap.Unit or Vector3.xAxis
+		local side = line:Cross(Vector3.yAxis)
+		if side:Dot(around(yaw, 0)) < 0 then
+			side = -side
+		end
+		side = CFrame.Angles(0, math.rad(s.angle), 0) * side
+		pos = look + side * math.max(dist, gap.Magnitude * 0.95 + 3) + Vector3.new(0, 0.4 + height, 0)
+	else
+		pos = base + around(yaw, angle) * dist + Vector3.new(0, 0.35 + height, 0)
+		if s.kind == "track" then
+			pos = base + around(yaw, angle + 90) * dist + Vector3.new(0, 0.2 + height, 0)
+		elseif s.kind == "pan" and s.b then
+			look = now:Lerp((anchor(scene, s.b, t)), k)
+		end
+	end
+	look -= Vector3.new(0, low, 0)
+	pos = Vector3.new(pos.X, math.max(pos.Y, 0.8), pos.Z)
+	-- Not through a wall.
+	local set = workspace.Sets:FindFirstChild(scene.set)
+	local walls = set and set:FindFirstChild("Walls")
+	if walls then
+		sight.FilterDescendantsInstances = { walls }
+		local hit = workspace:Raycast(look, pos - look, sight)
+		if hit then
+			pos = look + (hit.Position - look) * 0.94 - (pos - look).Unit * 0.4
+		end
+	end
+	if s.hand then
+		pos += Vector3.new(math.noise(t * 0.9, 1), math.noise(t * 1.1, 2), math.noise(t * 0.8, 3)) * 0.22
+	end
+	return pos, look, s.fov
+end
+
+-- Look -----------------------------------------------------------------------
+
+local MOOD = {
+	neutral = { 0, 0.05, 0.05, Color3.new(1, 1, 1) },
+	warm = { 0.02, 0.06, 0.16, Color3.fromRGB(255, 240, 216) },
+	cold = { 0, 0.08, -0.12, Color3.fromRGB(216, 232, 255) },
+	sad = { -0.03, 0.04, -0.36, Color3.fromRGB(208, 222, 246) },
+	tense = { -0.04, 0.22, -0.18, Color3.fromRGB(240, 226, 214) },
+	dream = { 0.06, -0.04, 0.12, Color3.fromRGB(250, 232, 255) },
+	night = { -0.02, 0.1, -0.1, Color3.fromRGB(196, 212, 255) },
+}
+local shown = nil
+local function enter(scene)
+	shown = scene
+	for _, a in actors do
+		a.root.CFrame = CFrame.new(0, 3000, 0)
+	end
+	for _, m in workspace.Sets:GetChildren() do
+		local prop = string.match(m.Name, "^prop:([^:]+):")
+		if prop then
+			for _, p in m:GetDescendants() do
+				if p:IsA("BasePart") then
+					p.LocalTransparencyModifier = prop == scene.id and 0 or 1
+				end
+			end
+		end
+	end
+	Lighting.ClockTime = scene.clock
+	local dark = scene.clock < 6.3 or scene.clock > 18.6
+	Lighting.Brightness = dark and 1 or 2.4
+	if scene.outdoors then
+		Lighting.Ambient = dark and Color3.fromRGB(52, 58, 84) or Color3.fromRGB(92, 92, 98)
+		Lighting.OutdoorAmbient = dark and Color3.fromRGB(66, 74, 108) or Color3.fromRGB(136, 138, 146)
+	else
+		Lighting.Ambient = dark and Color3.fromRGB(74, 74, 92) or Color3.fromRGB(138, 134, 128)
+		Lighting.OutdoorAmbient = dark and Color3.fromRGB(66, 74, 108) or Color3.fromRGB(150, 150, 154)
+	end
+	local g = Lighting:FindFirstChild("Grade")
+	if g then
+		local m = MOOD[scene.mood] or MOOD.neutral
+		g.Brightness, g.Contrast, g.Saturation, g.TintColor = m[1], m[2], m[3], m[4]
+	end
+end
+
+local function overlay(scene, t, flash)
+	local line = nil
+	for _, l in scene.says do
+		if t >= l.t0 and t < l.t1 then
+			line = l
+		end
+	end
+	words.Text = line and line.text or ""
+	speaker.Text = line and line.who or ""
+	-- transitions
+	local k, how = 0, "fade"
+	if scene.cut > 0 then
+		if t < scene.cut and scene.enter ~= "cut" then
+			k, how = 1 - t / scene.cut, scene.enter
+		elseif t > scene.dur - scene.cut and scene.exit ~= "cut" then
+			k, how = 1 - (scene.dur - t) / scene.cut, scene.exit
+		end
+	end
+	k = math.clamp(k, 0, 1)
+	curtain.BackgroundColor3 = (how == "white" or flash > k) and Color3.new(1, 1, 1) or Color3.new(0, 0, 0)
+	if how == "wipe" then
+		curtain.Size = UDim2.fromScale(k, 1)
+		curtain.BackgroundTransparency = 0
+		curtain.Position = UDim2.fromScale(t < scene.cut and 1 - k or 0, 0)
+	else
+		curtain.Size = UDim2.fromScale(1, 1)
+		curtain.Position = UDim2.fromScale(0, 0)
+		curtain.BackgroundTransparency = 1 - math.max(k, math.clamp(flash, 0, 1))
+	end
+	-- the film's title over the first seconds
+	local film = reel:FindFirstChild("Title")
+	local first = scene == scenes[1] and film and film.Value ~= ""
+	local a = first and math.clamp(math.min((t - 0.4) / 0.6, (3.2 - t) / 0.6), 0, 1) or 0
+	title.Text = first and film.Value or ""
+	title.TextTransparency = 1 - a
+	title.TextStrokeTransparency = 1 - a * 0.6
+end
+
+-- Clock ----------------------------------------------------------------------
+
+local time = 0
+if workspace:GetAttribute("ReelPlaying") == nil then
+	workspace:SetAttribute("ReelPlaying", true)
+end
+
+local function show(t, playing)
+	local scene = scenes[#scenes]
+	for _, s in scenes do
+		if t < s.t0 + s.dur then
+			scene = s
+			break
+		end
+	end
+	if not scene then
+		return
+	end
+	if scene ~= shown then
+		enter(scene)
+	end
+	local lt = math.clamp(t - scene.t0, 0, scene.dur)
+	for _, a in scene.actors do
+		local actor = actors[a.id]
+		if actor then
+			pose(actor, a, lt, scene.x)
+		end
+	end
+	local shot = scene.cams[1]
+	for _, c in scene.cams do
+		if lt >= c.t0 then
+			shot = c
+		end
+	end
+	local pos, look, fov = Vector3.new(scene.x + 10, 8, 20), Vector3.new(scene.x, 3, 0), 50
+	if shot then
+		pos, look, fov = view(scene, shot, lt)
+	end
+	local shake, flash = effects(scene, lt, look)
+	if shake > 0 then
+		pos += Vector3.new(math.noise(lt * 14, 1), math.noise(lt * 14, 5), math.noise(lt * 14, 9)) * 0.7 * shake
+	end
+	camera.CameraType = Enum.CameraType.Scriptable
+	camera.FieldOfView = fov
+	camera.CFrame = CFrame.lookAt(pos, look)
+	camera.Focus = CFrame.new(look)
+	overlay(scene, lt, flash)
+	sounds(scene, lt, playing)
+	workspace:SetAttribute("ReelScene", scene.id)
+end
+
+show(0, false)
+workspace:SetAttribute("ReelTime", 0)
+workspace:SetAttribute("ReelReady", true)
+
+RunService:BindToRenderStep("Reel", Enum.RenderPriority.Last.Value, function(dt)
+	local playing = workspace:GetAttribute("ReelPlaying") == true
+	local seek = workspace:GetAttribute("ReelSeek")
+	if seek then
+		time = math.clamp(seek, 0, total)
+		workspace:SetAttribute("ReelSeek", nil)
+		for _, s in scenes do
+			for _, c in s.sfx do
+				if c.on then
+					c.on = false
+					c.sound:Stop()
+				end
+			end
+		end
+	elseif playing then
+		time += dt * (workspace:GetAttribute("ReelRate") or 1)
+		if time >= total then
+			time = total
+			playing = false
+			workspace:SetAttribute("ReelPlaying", false)
+		end
+	end
+	local ok, e = pcall(show, time, playing)
+	if not ok and workspace:GetAttribute("ReelError") ~= tostring(e) then
+		workspace:SetAttribute("ReelError", tostring(e))
+		warn("Reel: " .. tostring(e))
+	end
+	workspace:SetAttribute("ReelTime", time)
+end)

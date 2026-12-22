@@ -1,0 +1,38 @@
+[workspace]
+members = ["director", "stage", "android"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[profile.release]
+opt-level = 3
+debug = 0
+
+# Rustudio's own Android profile, with less link time.
+[profile.release-android]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+strip = "symbols"
+
+[profile.dev]
+debug = 0
+
+# The Rustudio crates only build against the patched dependencies they are
+# developed with. This table mirrors third_party/rustudio/Cargo.toml.
+[patch.crates-io]
+rustls = { path = "../third_party/rustudio/vendor/rustls" }
+luau0-src = { path = "../third_party/rustudio/vendor/luau0-src" }
+mlua-sys = { path = "../third_party/rustudio/vendor/mlua-sys" }
+parry3d = { path = "../third_party/rustudio/vendor/parry3d" }
+mlua = { path = "../third_party/rustudio/vendor/mlua" }
+egui = { path = "../third_party/rustudio/vendor/egui" }
+egui-wgpu = { path = "../third_party/rustudio/vendor/egui-wgpu" }
+epaint = { path = "../third_party/rustudio/vendor/epaint" }
+rbx_dom_weak = { path = "../third_party/rustudio/vendor/rbx_dom_weak" }
+rbx_binary = { path = "../third_party/rustudio/vendor/rbx_binary" }
+rapier3d = { path = "../third_party/rustudio/vendor/rapier3d" }
+winit = { path = "../third_party/rustudio/vendor/winit" }

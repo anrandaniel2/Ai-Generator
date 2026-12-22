@@ -1,0 +1,24 @@
+name: ci
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+permissions:
+  contents: write
+  checks: write
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  director:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: rust, key: director }
+      - name: test
+        run: cd rust && cargo test -p reel-director 2>&1 | tee ../out.txt; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: bash tools/ci-report.sh director out.txt
+        env: { GH_TOKEN: "${{ github.token }}" }
