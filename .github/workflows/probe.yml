@@ -19,5 +19,5 @@ jobs:
             jq -n --rawfile c <(base64 -w0 $f) '{encoding:"base64",content:$c}' > b.json
             echo "BLOB $f $(gh api -X POST repos/$GITHUB_REPOSITORY/git/blobs --input b.json --jq .sha)" >> blobs.txt
           done
-          { cat blobs.txt; head -c 30000 out.txt; echo; echo ....; tail -c 28000 out.txt; } > rep.txt
+          { cat blobs.txt; head -c 45000 out.txt; echo; echo ....; tail -c 9000 out.txt; } | iconv -c -f utf8 -t utf8 | tr -d "\000" > rep.txt
           gh api -X POST repos/$GITHUB_REPOSITORY/check-runs -f name=probe-report -f head_sha=$GITHUB_SHA -f status=completed -f conclusion=neutral -f 'output[title]=probe' -f 'output[summary]=probe' -F 'output[text]=@rep.txt' >/dev/null
