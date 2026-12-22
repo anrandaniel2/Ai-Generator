@@ -39,6 +39,15 @@ jobs:
       - if: always()
         run: grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' out.txt > o.txt; bash tools/ci-report.sh film o.txt $(ls film/* 2>/dev/null)
         env: { GH_TOKEN: "${{ github.token }}" }
+      # The whole film, with its sound, as a video to watch.
+      - name: render
+        run: |
+          RUSTUDIO_AUTO_QUALITY_LEVEL=10 rust/target/release/reel render library/demo.json the-empty-seat.mp4 --size 960x540 --fps 24 2>&1 | grep -v 'legacy textures' | tee r.txt; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: bash tools/ci-report.sh movie r.txt $(ls the-empty-seat.mp4 2>/dev/null)
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: the-empty-seat, path: the-empty-seat.mp4 }
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 90

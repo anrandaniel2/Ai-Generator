@@ -537,6 +537,20 @@ pub fn sound_uri(lib: &Library, name: &str) -> Option<String> {
     Some(if s.synth { crate::sfx::uri(&s.key) } else { format!("rbxassetid://{}", s.id) })
 }
 
+/// The middle of a 50 stud square of weather against the outer side of the
+/// wall nearest to `p`.
+fn outside(b: [f32; 4], p: [f32; 2]) -> [f32; 2] {
+    const OFF: f32 = 28.0;
+    let gaps = [p[0] - b[0], p[1] - b[1], b[2] - p[0], b[3] - p[1]];
+    let near = (0..4).min_by(|&i, &j| gaps[i].total_cmp(&gaps[j])).unwrap();
+    match near {
+        0 => [b[0] - OFF, p[1]],
+        1 => [p[0], b[1] - OFF],
+        2 => [b[2] + OFF, p[1]],
+        _ => [p[0], b[3] + OFF],
+    }
+}
+
 pub const EFFECTS: &[&str] = &["rain", "snow", "leaves", "dust", "confetti", "sparkles", "shake", "flash", "spotlight"];
 pub const MOODS: &[&str] = &["neutral", "warm", "cold", "sad", "tense", "dream", "night"];
 pub const TRANSITIONS: &[&str] = &["cut", "fade", "white", "wipe"];
@@ -621,6 +635,8 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
             },
             None => [0.0, 0.0],
         };
+        // Weather stays outside a room, off the wall nearest its mark.
+        let p = if !w.set.outdoors && matches!(e.kind.as_str(), "rain" | "snow" | "leaves") { outside(w.set.bounds, p) } else { p };
         fx.push(Fx { kind: e.kind.clone(), t0: e.start, t1: (e.start + e.duration).min(end), p, k: e.strength });
     }
     if !scene.mood.is_empty() && !MOODS.contains(&scene.mood.as_str()) {

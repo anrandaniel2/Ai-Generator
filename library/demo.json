@@ -11,7 +11,7 @@
     "kind": "outfit",
     "shirt": 607785314,
     "pants": 398633812,
-    "face": 7074764,
+    "face": 20418658,
     "hair": [
      1772336109
     ],
@@ -218,8 +218,8 @@
      "kind": "crane_down",
      "subject": "leo",
      "size": "wide",
-     "angle": 28,
-     "height": 7
+     "angle": 168,
+     "height": 4
     },
     {
      "start": 3.6,
@@ -261,7 +261,7 @@
      "character": "",
      "start": 0.6,
      "duration": 2.8,
-     "text": "Leo's first day at Brookside School."
+     "text": "Leo's first day at Maple Grove School."
     },
     {
      "character": "leo",
@@ -489,7 +489,7 @@
      "character": "max",
      "start": 3.8,
      "duration": 2,
-     "text": "Nice backpack, new kid!"
+     "text": "Nice hat, new kid!"
     },
     {
      "character": "reed",
@@ -620,8 +620,9 @@
      "duration": 4.6,
      "kind": "follow",
      "subject": "leo",
-     "size": "medium",
-     "angle": 35
+     "size": "full",
+     "angle": 115,
+     "height": 0.5
     },
     {
      "start": 12,
@@ -858,8 +859,9 @@
      "duration": 3,
      "kind": "static",
      "subject": "mia",
-     "size": "medium",
-     "angle": -25
+     "size": "full",
+     "angle": -25,
+     "height": 1
     },
     {
      "start": 17,

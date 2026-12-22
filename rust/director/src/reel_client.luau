@@ -365,13 +365,15 @@ local function effects(scene, t, focus)
 				if on or rigs[e] then
 					local r = spotlight(e)
 					r.box.CFrame = CFrame.new(s.x + e.p[1], 19, e.p[2])
-					r.light.Brightness = 9 * e.k * edge
+					r.light.Brightness = 4.5 * e.k * edge
 				end
 			elseif on or rigs[e] then
 				local r = weather(e)
 				local up = e.kind == "sparkles" and 1 or e.kind == "dust" and 3 or 17
 				local at = e.kind == "sparkles" and Vector3.new(s.x + e.p[1], 0, e.p[2]) or Vector3.new(focus.X, 0, focus.Z)
-				if on and not s.outdoors and up > 10 then
+				if not s.outdoors and (e.kind == "rain" or e.kind == "snow" or e.kind == "leaves") then
+					at = Vector3.new(s.x + e.p[1], 0, e.p[2])
+				elseif on and not s.outdoors and up > 10 then
 					up = 11
 				end
 				r.box.CFrame = CFrame.new(at + Vector3.new(0, up, 0))
@@ -515,13 +517,13 @@ local function enter(scene)
 	end
 	Lighting.ClockTime = scene.clock
 	local dark = scene.clock < 6.3 or scene.clock > 18.6
-	Lighting.Brightness = dark and 1 or 2.4
+	Lighting.Brightness = dark and 1 or scene.outdoors and 2.4 or 1.8
 	if scene.outdoors then
 		Lighting.Ambient = dark and Color3.fromRGB(52, 58, 84) or Color3.fromRGB(92, 92, 98)
 		Lighting.OutdoorAmbient = dark and Color3.fromRGB(66, 74, 108) or Color3.fromRGB(136, 138, 146)
 	else
-		Lighting.Ambient = dark and Color3.fromRGB(74, 74, 92) or Color3.fromRGB(138, 134, 128)
-		Lighting.OutdoorAmbient = dark and Color3.fromRGB(66, 74, 108) or Color3.fromRGB(150, 150, 154)
+		Lighting.Ambient = dark and Color3.fromRGB(74, 74, 92) or Color3.fromRGB(112, 109, 104)
+		Lighting.OutdoorAmbient = dark and Color3.fromRGB(66, 74, 108) or Color3.fromRGB(122, 122, 126)
 	end
 	local g = Lighting:FindFirstChild("Grade")
 	if g then

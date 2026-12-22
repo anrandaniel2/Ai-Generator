@@ -138,7 +138,7 @@ impl Kit {
         self.walls.push(part("Wall", c, s, color, material, upright()));
     }
     fn glass(&mut self, c: [f32; 3], s: [f32; 3]) {
-        self.parts.push(
+        self.walls.push(
             part("Glass", c, s, [200, 225, 235], mat::GLASS, upright())
                 .with_property("Transparency", 0.75f32)
                 .with_property("CastShadow", false),
@@ -209,7 +209,7 @@ impl Kit {
         for i in 0..n {
             let z = z0 + (i as f32 + 0.5) * pitch;
             self.glass([x, 6.75, z], [0.2, 6.5, pitch - 1.5]);
-            self.deco("Frame", [x, 6.75, z], [0.4, 6.5, 0.2], [240, 240, 236], mat::PLASTIC);
+            self.walls.push(part("Frame", [x, 6.75, z], [0.4, 6.5, 0.2], [240, 240, 236], mat::PLASTIC, upright()));
             self.deco("Sill", [x + 0.6, 3.6, z], [0.8, 0.25, pitch - 1.4], [240, 240, 236], mat::PLASTIC);
         }
     }
@@ -317,7 +317,7 @@ fn classroom() -> Set {
     for x in [-11.0, 11.0] {
         for z in [-9.0, 8.0] {
             k.deco("Panel", [x, 12.9, z], [6.0, 0.2, 2.0], [255, 252, 240], mat::NEON);
-            k.light([x, 11.5, z], 30.0, 0.9, [255, 244, 222]);
+            k.light([x, 11.5, z], 30.0, 0.55, [255, 244, 222]);
         }
     }
     k.deco("Lawn", [-70.0, -1.0, 0.0], [94.0, 1.0, 160.0], [104, 150, 78], mat::GRASS);
@@ -569,11 +569,11 @@ fn school_stage() -> Set {
         }
     }
     k.deco("Valance", [0.0, 20.4, -7.6], [48.0, 3.4, 1.0], [150, 26, 38], mat::FABRIC);
-    k.pole("MicStand", [0.0, 2.1, -10.6], 4.2, 0.14, [50, 52, 58], mat::METAL);
+    k.pole("MicStand", [3.4, 2.1, -10.6], 4.2, 0.14, [50, 52, 58], mat::METAL);
     k.blocks.pop();
-    k.ball("Mic", [0.0, 4.35, -10.6], 0.45, [40, 40, 44], mat::METAL);
+    k.ball("Mic", [3.4, 4.35, -10.6], 0.45, [40, 40, 44], mat::METAL);
     for (x, c) in [(-11.0, [255, 196, 120]), (0.0, [255, 244, 224]), (11.0, [150, 176, 255])] {
-        k.light([x, 15.0, -10.0], 26.0, 2.4, c);
+        k.light([x, 15.0, -10.0], 26.0, 1.4, c);
         k.pole("Can", [x, 19.0, -7.0], 1.8, 1.2, [34, 34, 38], mat::METAL);
     }
     k.light([0.0, 14.0, 20.0], 40.0, 0.45, [190, 170, 220]);
@@ -588,7 +588,7 @@ fn school_stage() -> Set {
             }
         }
     }
-    k.mark("center_stage", [0.0, -12.6], 180.0, "at the microphone, facing the audience");
+    k.mark("center_stage", [0.0, -12.6], 180.0, "middle of the stage, facing the audience");
     k.mark("stage_left", [-9.0, -13.0], 180.0, "left of the microphone, facing the audience");
     k.mark("stage_right", [9.0, -13.0], 180.0, "right of the microphone, facing the audience");
     k.mark("wings", [-15.0, -18.0], -90.0, "in the wings at stage left, looking onto the stage");
