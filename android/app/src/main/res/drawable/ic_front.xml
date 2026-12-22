@@ -1,0 +1,11 @@
+<!-- A blocky figure in a viewfinder, with the tally light on. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#E9ECF2" android:strokeWidth="3.5" android:strokeLineCap="square"
+        android:pathData="M28,40 V30 H38 M70,30 H80 V40 M80,68 V78 H70 M38,78 H28 V68" />
+    <path android:fillColor="#F4C95D" android:pathData="M48,35 h12 v11 h-12 z" />
+    <path android:fillColor="#5AA9E6" android:pathData="M45,47 h18 v15 h-18 z" />
+    <path android:fillColor="#F4C95D" android:pathData="M37,47 h7 v15 h-7 z M64,47 h7 v15 h-7 z" />
+    <path android:fillColor="#7BC47F" android:pathData="M45,63 h8.5 v12 h-8.5 z M54.5,63 h8.5 v12 h-8.5 z" />
+    <path android:fillColor="#F0604D" android:pathData="M73,37 a3,3 0 1,1 0.01,0 z" />
+</vector>
