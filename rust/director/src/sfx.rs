@@ -134,7 +134,8 @@ fn samples(key: &str) -> Option<Vec<f32>> {
                 let mut left = 7 + (n.unit() * 8.0) as i32;
                 while t < 3.9 && left > 0 {
                     let swell = 1.0 - 0.06 * (14 - left).max(0) as f32;
-                    ha(&mut o, &mut n, t, beat * 0.85, pitch * (0.94 + 0.12 * n.unit()) * swell.max(0.7), 0.34);
+                    let p = pitch * (0.94 + 0.12 * n.unit()) * swell.max(0.7);
+                    ha(&mut o, &mut n, t, beat * 0.85, p, 0.34);
                     t += beat * (0.95 + 0.12 * n.unit());
                     left -= 1;
                     if left == 5 && n.unit() > 0.4 {
