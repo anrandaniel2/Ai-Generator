@@ -14,7 +14,7 @@ jobs:
       - name: probe
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          bash .probe/run.sh > out.txt 2>&1 || true
+          touch blobs.txt; bash .probe/run.sh > out.txt 2>&1 || true
           for f in $(ls .probe/*.png .probe/*.mp4 2>/dev/null); do
             jq -n --rawfile c <(base64 -w0 $f) '{encoding:"base64",content:$c}' > b.json
             echo "BLOB $f $(gh api -X POST repos/$GITHUB_REPOSITORY/git/blobs --input b.json --jq .sha)" >> blobs.txt
