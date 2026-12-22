@@ -117,7 +117,7 @@ fun Choice(label: String, value: String, options: List<Pair<String, String>>, on
         OutlinedTextField(
             options.firstOrNull { it.first == value }?.second ?: value,
             {},
-            Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+            Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
             readOnly = true,
             singleLine = true,
             label = { Text(label) },
