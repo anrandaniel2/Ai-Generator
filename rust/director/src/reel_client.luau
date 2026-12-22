@@ -421,7 +421,8 @@ local function around(yaw, deg)
 	return Vector3.new(-math.sin(a), 0, -math.cos(a))
 end
 
-local function view(scene, s, t)
+-- Also returns how much of the distance asked for the walls leave.
+local function framed(scene, s, t, turn)
 	local k = Lib.smooth((t - s.t0) / math.max(s.t1 - s.t0, 0.01))
 	local moving = s.kind == "follow" or s.kind == "track"
 	local start, yaw = anchor(scene, s.a, s.t0)
@@ -434,7 +435,7 @@ local function view(scene, s, t)
 		base = now
 	end
 	local look = now
-	local dist, angle, height = s.dist, s.angle + (workspace:GetAttribute("ReelOrbit") or 0), s.height
+	local dist, angle, height = s.dist, s.angle + turn + (workspace:GetAttribute("ReelOrbit") or 0), s.height
 	dist *= workspace:GetAttribute("ReelZoom") or 1
 	-- Wide framings look at the body, not over its head.
 	local low = math.clamp((s.dist - 5) / 12, 0, 1) * 1.6
@@ -467,7 +468,7 @@ local function view(scene, s, t)
 		if side:Dot(around(yaw, 0)) < 0 then
 			side = -side
 		end
-		side = CFrame.Angles(0, math.rad(s.angle), 0) * side
+		side = CFrame.Angles(0, math.rad(s.angle + turn), 0) * side
 		pos = look + side * math.max(dist, gap.Magnitude * 0.95 + 3) + Vector3.new(0, 0.4 + height, 0)
 	else
 		pos = base + around(yaw, angle) * dist + Vector3.new(0, 0.35 + height, 0)
@@ -480,19 +481,44 @@ local function view(scene, s, t)
 	look -= Vector3.new(0, low, 0)
 	pos = Vector3.new(pos.X, math.max(pos.Y, 0.8), pos.Z)
 	-- Not through a wall.
+	local room = 1
 	local set = workspace.Sets:FindFirstChild(scene.set)
 	local walls = set and set:FindFirstChild("Walls")
 	if walls then
 		sight.FilterDescendantsInstances = { walls }
 		local hit = workspace:Raycast(look, pos - look, sight)
 		if hit then
+			room = (hit.Position - look).Magnitude / math.max((pos - look).Magnitude, 0.1)
 			pos = look + (hit.Position - look) * 0.94 - (pos - look).Unit * 0.4
 		end
 	end
 	if s.hand then
 		pos += Vector3.new(math.noise(t * 0.9, 1), math.noise(t * 1.1, 2), math.noise(t * 0.8, 3)) * 0.22
 	end
-	return pos, look, s.fov
+	return pos, look, s.fov, room
+end
+
+-- A shot with a wall in its way swings to the nearest side with room, and
+-- keeps to it.
+local function view(scene, s, t)
+	if not s.turn then
+		local best, most = 0, -1
+		for _, turn in { 0, 35, -35, 75, -75, 120, -120, 180 } do
+			local least = 1
+			for _, k in { 0, 0.5, 1 } do
+				local _, _, _, room = framed(scene, s, s.t0 + (s.t1 - s.t0) * k, turn)
+				least = math.min(least, room)
+			end
+			if least > most + 0.15 then
+				best, most = turn, least
+			end
+			if most > 0.6 then
+				break
+			end
+		end
+		s.turn = best
+	end
+	return framed(scene, s, t, s.turn)
 end
 
 -- Look -----------------------------------------------------------------------
