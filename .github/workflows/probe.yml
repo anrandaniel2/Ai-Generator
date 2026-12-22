@@ -3,20 +3,21 @@ on:
   push:
     branches: ["arena/**"]
 permissions:
-  contents: read
+  contents: write
   checks: write
 jobs:
   probe:
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
+      - uses: actions/checkout@v4
       - name: probe
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          {
-          nproc; free -g; df -h / /mnt; java -version; echo sdk $ANDROID_HOME; ls $ANDROID_HOME/ndk $ANDROID_HOME/platforms $ANDROID_HOME/build-tools; rustc --version
-          for u in "https://apis.roblox.com/toolbox-service/v1/marketplace/24?limit=10&keyword=walk" "https://apis.roblox.com/toolbox-service/v1/items/details?assetIds=17189810812,76188024133898" "https://assetdelivery.roblox.com/v2/assetId/507777826" "https://assetdelivery.roblox.com/v2/assetId/17189810812" "https://assetdelivery.roblox.com/v1/asset?id=17189810812" "https://setup.rbxcdn.com/versionQTStudio" "https://integrate.api.nvidia.com/v1/models" "https://apis.roblox.com/toolbox-service/v1/marketplace/10?limit=10&keyword=classroom" ; do
-           echo "== $u"; curl -s -m 20 -w '\n%{http_code}\n' "$u" | head -c 1500; done
-          ls -l /dev/kvm
-          } > out.txt 2>&1 || true
-          cat out.txt
-          gh api -X POST repos/$GITHUB_REPOSITORY/check-runs -f name=probe-report -f head_sha=$GITHUB_SHA -f status=completed -f conclusion=neutral -f 'output[title]=probe' -f 'output[summary]=probe' -F 'output[text]=@out.txt' >/dev/null
+          bash .probe/run.sh > out.txt 2>&1 || true
+          for f in $(ls .probe/*.png .probe/*.mp4 2>/dev/null); do
+            jq -n --rawfile c <(base64 -w0 $f) '{encoding:"base64",content:$c}' > b.json
+            echo "BLOB $f $(gh api -X POST repos/$GITHUB_REPOSITORY/git/blobs --input b.json --jq .sha)" >> blobs.txt
+          done
+          { cat blobs.txt; head -c 30000 out.txt; echo; echo ....; tail -c 28000 out.txt; } > rep.txt
+          gh api -X POST repos/$GITHUB_REPOSITORY/check-runs -f name=probe-report -f head_sha=$GITHUB_SHA -f status=completed -f conclusion=neutral -f 'output[title]=probe' -f 'output[summary]=probe' -F 'output[text]=@rep.txt' >/dev/null
