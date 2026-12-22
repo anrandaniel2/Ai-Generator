@@ -1,4 +1,4 @@
-//! Builds `library/library.json`: finds real animations, clothes and music on
+//! Builds `library/library.json`: finds real animations, clothing and music on
 //! Roblox with signed-out public requests, reads every file it may read, and
 //! writes down what it learnt. Nothing downloaded is stored, only metadata.
 //!
