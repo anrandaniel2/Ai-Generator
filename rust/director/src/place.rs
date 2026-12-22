@@ -9,7 +9,7 @@ use rbx_dom_weak::{
     types::{CFrame, Enum, Matrix3, Ref, Variant, Vector3},
     ustr, InstanceBuilder, WeakDom,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::{
     clip,
@@ -294,7 +294,7 @@ pub fn preview(e: &AnimationEntry, rig: Rig, speed: f32, looped: bool, avatar: O
         avatar: avatar.unwrap_or(Avatar::Outfit { shirt: 607785314, pants: 398633812, face: 0, hair: vec![], hats: vec![607702162], skin: [234, 184, 146] }),
         scale: 1.0,
     };
-    dom.insert(reel, text("Cast", cast_json(&[who])));
+    dom.insert(reel, text("Cast", cast_json(&[(who.id.clone(), 0, &who)])));
     let idle = default_id("idle", rig);
     dom.insert(reel, text("Clips", clip_table([idle, e.id].into_iter(), |id| (id == e.id).then_some(e))));
     if !e.file.is_empty() {
@@ -349,8 +349,11 @@ mod tests {
         assert_eq!(kept.class, "KeyframeSequence");
         assert_eq!(kept.children().len(), 3, "keyframes kept");
         let Some(Variant::String(s)) = find("001").properties.get(&ustr("Value")) else { panic!() };
-        let v: serde_json::Value = serde_json::from_str(s).unwrap();
+        let v: Value = serde_json::from_str(s).unwrap();
         assert_eq!(v["actors"].as_array().unwrap().len(), 3);
+        // the other face is another figure, in the scene and on the camera
+        let Some(Variant::String(cast)) = find("Cast").properties.get(&ustr("Value")) else { panic!() };
+        assert!(cast.contains(&format!("\"{who}~77\"")) && s.contains(&format!("\"id\":\"{who}~77\"")) && !s.contains(&format!("\"c\":\"{who}\"")), "{s}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
