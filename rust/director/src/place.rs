@@ -238,7 +238,11 @@ pub fn build(project: &Project, lib: &Library, dir: &Path) -> Result<Built, Stri
             };
             v["actors"].as_array_mut().into_iter().flatten().for_each(|a| rename(&mut a["id"]));
             for c in v["cams"].as_array_mut().into_iter().flatten() {
-                ["a", "b"].into_iter().filter_map(|k| c.get_mut(k)?.get_mut("c")).for_each(&mut rename);
+                for k in ["a", "b"] {
+                    if let Some(at) = c.get_mut(k).and_then(|a| a.get_mut("c")) {
+                        rename(at);
+                    }
+                }
             }
         }
         dom.insert(scenes, text(&format!("{:03}", i + 1), v.to_string()));
