@@ -25,7 +25,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.net.URL
@@ -154,18 +159,43 @@ fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit, note: String
 fun Tag(text: String, color: Color = Ink.raised) =
     Text(text, Modifier.clip(RoundedCornerShape(4.dp)).background(color).padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 12.sp, color = Ink.text, maxLines = 1)
 
-/** Roblox's own pictures of assets, by ID. */
+/** Roblox's own pictures of assets, by ID. Asked for together: a list that
+ *  asks one by one is soon refused. */
 object Thumbnails {
-    private val pictures = LruCache<Long, ImageBitmap>(200)
-    private val none = HashSet<Long>()
+    private val pictures = LruCache<Long, ImageBitmap>(300)
+    private val waiting = LinkedHashMap<Long, CompletableDeferred<String?>>()
+    private val scope = MainScope()
+    private var asking = false
 
     suspend fun of(id: Long): ImageBitmap? {
+        if (id == 0L) return null
         pictures[id]?.let { return it }
-        if (id == 0L || id in none) return null
-        return runCatching {
-            val url = (api("thumbnails", obj("ids" to arr(listOf(id)))) as JSONArray).objects().firstOrNull()?.text("url")
-            withContext(Dispatchers.IO) { url?.let { u -> URL(u).openStream().use { BitmapFactory.decodeStream(it) } }?.asImageBitmap() }
-        }.getOrNull().also { if (it != null) pictures.put(id, it) else none.add(id) }
+        val answer = waiting.getOrPut(id) { CompletableDeferred() }
+        ask()
+        val url = answer.await() ?: return null
+        return runCatching { withContext(Dispatchers.IO) { URL(url).openStream().use { BitmapFactory.decodeStream(it) } }.asImageBitmap() }
+            .getOrNull()?.also { pictures.put(id, it) }
+    }
+
+    private fun ask() {
+        if (asking) return
+        asking = true
+        scope.launch {
+            delay(60)
+            var tries = 0
+            while (waiting.isNotEmpty()) {
+                val ids = waiting.keys.take(50)
+                val found = runCatching { (api("thumbnails", obj("ids" to arr(ids))) as JSONArray).objects().associate { it.optLong("id") to it.text("url") } }
+                    .onFailure { if (it is CancellationException) throw it }.getOrNull()
+                // A picture Roblox is still making has no address yet.
+                val given = if (found == null) emptyList() else ids.filter { !found[it].isNullOrEmpty() }
+                val last = ++tries >= 6
+                for (id in if (last) ids else given) waiting.remove(id)?.complete(found?.get(id)?.ifEmpty { null })
+                if (last) tries = 0
+                if (waiting.isNotEmpty()) delay(if (given.isEmpty()) 2000 else 200)
+            }
+            asking = false
+        }
     }
 }
 

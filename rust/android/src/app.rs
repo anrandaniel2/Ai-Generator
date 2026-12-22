@@ -123,7 +123,8 @@ fn slug(title: &str) -> String {
 fn timeline(p: &Project, l: &Library) -> Value {
     let c = compile::compile(p, l);
     let r = validate::check(p, l);
-    json!({ "scenes": c.scenes, "length": p.duration(), "problems": r.problems, "notes": r.notes })
+    let names: serde_json::Map<String, Value> = c.clips.iter().filter_map(|id| Some((id.to_string(), p.animation(*id).or_else(|| l.get(*id))?.name.clone().into()))).collect();
+    json!({ "names": names, "scenes": c.scenes, "length": p.duration(), "problems": r.problems, "notes": r.notes })
 }
 
 impl App {

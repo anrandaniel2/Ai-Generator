@@ -75,7 +75,7 @@ local words = label({ Size = UDim2.fromScale(0.72, 0.085), Position = UDim2.from
 local limit = Instance.new("UITextSizeConstraint")
 limit.MaxTextSize = 34
 limit.Parent = words
-local title = label({ Size = UDim2.fromScale(0.8, 0.12), Position = UDim2.fromScale(0.1, 0.42), ZIndex = 6, TextTransparency = 1 })
+local title = label({ Size = UDim2.fromScale(0.8, 0.12), Position = UDim2.fromScale(0.1, 0.16), ZIndex = 6, TextTransparency = 1 })
 local curtain = frame({ Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), ZIndex = 5 })
 gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
 

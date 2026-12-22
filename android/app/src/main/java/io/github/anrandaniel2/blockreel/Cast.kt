@@ -71,7 +71,8 @@ private fun Person(s: Studio, index: Int, onClose: () -> Unit) {
     val ready = s.phase in listOf("idle", "ready")
     LaunchedEffect(a.toString(), c.text("rig"), ready) {
         // (stands in Roblox's own idle, as it would in a game)
-        if (ready) s.look(if (c.text("rig") == "R6") 180435571 else 507766388, c.text("rig"), a)
+        // (opening one makes the engine busy for a while: not again for that)
+        if (ready && s.shown != "look ${c.text("rig")} $a") s.look(if (c.text("rig") == "R6") 180435571 else 507766388, c.text("rig"), a)
     }
     Sheet(onClose) {
         EngineView(s, 720, 720, Modifier.fillMaxWidth().aspectRatio(1.25f))

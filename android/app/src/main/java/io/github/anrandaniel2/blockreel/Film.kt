@@ -136,7 +136,7 @@ private fun tracks(s: Studio, scene: JSONObject): List<Pair<String, List<Bar>>> 
     val end = scene.number("duration")
     val made = s.compiled
     fun name(id: String) = s.project.list("characters").firstOrNull { it.text("id") == id }?.text("name") ?: id
-    fun clip(id: Long) = s.project.list("animations").firstOrNull { it.optLong("id") == id }
+    val names = s.timeline?.optJSONObject("names")
     val out = ArrayList<Pair<String, List<Bar>>>()
     val cams = scene.list("cameras").mapIndexed { i, c -> i to c }.sortedBy { it.second.number("start") }
     out += "Camera" to cams.mapIndexed { n, (i, c) ->
@@ -149,7 +149,7 @@ private fun tracks(s: Studio, scene: JSONObject): List<Pair<String, List<Bar>>> 
             val id = a.optLong("animation_id")
             val done = actor.list("clips").firstOrNull { it.optLong("id") == id && kotlin.math.abs(it.number("t0") - from) < 0.02f }
             val to = done?.number("t1") ?: (from + max(a.number("duration"), 1f))
-            Bar(Pick("animations", i), from, to, clip(id)?.text("name") ?: "$id", Ink.clip)
+            Bar(Pick("animations", i), from, to, names?.text("$id")?.ifEmpty { null } ?: "$id", Ink.clip)
         }
         val segs = actor?.optJSONObject("motion").list("segs")
         val moves = scene.list("moves").withIndex().filter { it.value.text("character") == who }.map { (i, m) ->

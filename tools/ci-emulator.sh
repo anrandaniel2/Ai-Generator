@@ -33,8 +33,9 @@ tap "The Empty Seat" 4; shot film; alive film
 tap "Play the film" 5; gone "Building the set" 60; sleep 10; shot playing
 sleep 15; shot playing2; alive playing
 tap "Pause" 2
+tap "2. The empty seat" 8; shot scene2; tap "crane down, Leo" 2 || tap "static" 2; shot shot-sheet; adb shell input keyevent 4; sleep 2
 tap "Cast" 3; shot cast; tap "Leo" 12; gone "Dressing" 30; sleep 8; shot character; alive character; adb shell input keyevent 4; sleep 2
-tap "Animations" 3; shot animations; tap "dancing" 2; tap "Hype Dance" 15 || tap "Dance" 15; gone "Loading the animation" 30; sleep 6; shot preview; alive preview; adb shell input keyevent 4; sleep 2
+tap "Animations" 3; shot animations; tap "dancing" 2; tap "Air Dance" 15; gone "Loading the animation" 30; sleep 6; shot preview; alive preview; adb shell input keyevent 4; sleep 2
 tap "Story" 2; shot story
 tap "Settings" 2; shot settings
 adb shell am force-stop $app; sleep 2

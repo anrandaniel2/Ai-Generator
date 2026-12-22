@@ -222,7 +222,7 @@ class Studio(app: Application) : AndroidViewModel(app) {
 
     /** Shows a character on their own, standing. */
     fun look(idle: Long, rig: String, avatar: JSONObject) = work("Dressing") {
-        shown = "look"
+        shown = "look $rig $avatar"
         api("clip.open", obj("id" to idle, "rig" to rig, "speed" to 1, "loop" to true, "avatar" to avatar))
         api("play", obj("on" to true))
     }
