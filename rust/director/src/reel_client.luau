@@ -99,7 +99,14 @@ for _, m in workspace:WaitForChild("Actors"):GetChildren() do
 			sit = r15 and root.Size.Y / 2 + 0.42 * hum.HipHeight / 2 or 1.5,
 			r15 = r15,
 			tracks = {},
+			parts = {},
+			near = false,
 		}
+		for _, p in m:GetDescendants() do
+			if p:IsA("BasePart") then
+				table.insert(actors[m.Name].parts, p)
+			end
+		end
 	end
 end
 
@@ -611,6 +618,21 @@ local function show(t, playing)
 	local shake, flash = effects(scene, lt, look)
 	if shake > 0 then
 		pos += Vector3.new(math.noise(lt * 14, 1), math.noise(lt * 14, 5), math.noise(lt * 14, 9)) * 0.7 * shake
+	end
+	-- Someone the camera brushes past isn't in the picture, unless the shot
+	-- is about them.
+	for _, a in scene.actors do
+		local actor = actors[a.id]
+		local wanted = shot and (shot.a.c == a.id or shot.b and shot.b.c == a.id)
+		if actor and actor.head then
+			local near = not wanted and (actor.head.Position - pos).Magnitude < 5
+			if near ~= actor.near then
+				actor.near = near
+				for _, p in actor.parts do
+					p.LocalTransparencyModifier = near and 1 or 0
+				end
+			end
+		end
 	end
 	camera.CameraType = Enum.CameraType.Scriptable
 	camera.FieldOfView = fov

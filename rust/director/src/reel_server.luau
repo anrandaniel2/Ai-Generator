@@ -33,6 +33,9 @@ end
 
 local function make(c)
 	local d = describe(c)
+	if c.face and c.face ~= 0 then
+		d.Face = c.face
+	end
 	d.HeightScale *= c.scale
 	d.WidthScale *= c.scale
 	d.DepthScale *= c.scale

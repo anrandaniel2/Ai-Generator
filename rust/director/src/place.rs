@@ -123,10 +123,18 @@ fn skeleton(title: &str) -> (WeakDom, Ref, Ref) {
     (WeakDom::new(root), reel_ref, sets_ref)
 }
 
-fn cast_json(list: &[Character]) -> String {
+fn built_as(p: &Placement) -> String {
+    match p.face {
+        Some(f) => format!("{}~{f}", p.character),
+        None => p.character.clone(),
+    }
+}
+
+/// `(name in the place, face or 0, who)`.
+fn cast_json(list: &[(String, u64, &Character)]) -> String {
     let cast: Vec<_> = list
         .iter()
-        .map(|c| json!({ "id": c.id, "name": c.name, "rig": c.rig, "avatar": c.avatar, "scale": c.scale }))
+        .map(|(id, face, c)| json!({ "id": id, "name": c.name, "rig": c.rig, "avatar": c.avatar, "scale": c.scale, "face": face }))
         .collect();
     serde_json::to_string(&cast).unwrap()
 }
@@ -200,7 +208,16 @@ pub fn build(project: &Project, lib: &Library, dir: &Path) -> Result<Built, Stri
         }
     }
 
-    let used: Vec<Character> = project.characters.iter().filter(|c| project.scenes.iter().any(|s| s.cast.iter().any(|p| p.character == c.id))).cloned().collect();
+    // Someone with another face in some scene is built once more, under a
+    // name of its own.
+    let mut used: Vec<(String, u64, &Character)> = Vec::new();
+    for p in project.scenes.iter().flat_map(|s| &s.cast) {
+        let Some(c) = project.characters.iter().find(|c| c.id == p.character) else { continue };
+        let id = built_as(p);
+        if !used.iter().any(|u| u.0 == id) {
+            used.push((id, p.face.unwrap_or(0), c));
+        }
+    }
     dom.insert(reel, text("Cast", cast_json(&used)));
     let find = |id: u64| project.animation(id).or_else(|| lib.get(id));
     dom.insert(reel, text("Clips", clip_table(compiled.clips.iter().copied(), find)));
@@ -213,6 +230,17 @@ pub fn build(project: &Project, lib: &Library, dir: &Path) -> Result<Built, Stri
     for (i, s) in compiled.scenes.iter().enumerate() {
         let mut v = serde_json::to_value(s).unwrap();
         v["x"] = json!(origins[&s.set]);
+        for p in project.scene(&s.id).map(|s| &s.cast[..]).unwrap_or_default().iter().filter(|p| p.face.is_some()) {
+            let mut rename = |at: &mut Value| {
+                if *at == json!(p.character) {
+                    *at = built_as(p).into();
+                }
+            };
+            v["actors"].as_array_mut().into_iter().flatten().for_each(|a| rename(&mut a["id"]));
+            for c in v["cams"].as_array_mut().into_iter().flatten() {
+                ["a", "b"].into_iter().filter_map(|k| c.get_mut(k)?.get_mut("c")).for_each(&mut rename);
+            }
+        }
         dom.insert(scenes, text(&format!("{:03}", i + 1), v.to_string()));
     }
     dom.insert(reel, text("Title", project.title.clone()));
@@ -302,6 +330,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("reel-place-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut p = project();
+        let who = p.scenes[0].cast[0].character.clone();
+        p.scenes[0].cast[0].face = Some(77);
         // a clip and a prop from the user's own file
         std::fs::write(dir.join("mine.rbxm"), clip::tests::bytes(&clip::tests::sample(Rig::R15))).unwrap();
         let mine = roblox::from_file("mine.rbxm", &std::fs::read(dir.join("mine.rbxm")).unwrap()).unwrap().remove(0);

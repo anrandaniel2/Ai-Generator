@@ -281,6 +281,9 @@ private fun SceneSheet(s: Studio, onClose: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(s.project.list("characters").firstOrNull { it.text("id") == c.text("character") }?.text("name") ?: c.text("character"), Modifier.width(90.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Choice("Starts at", c.text("at"), marks.map { it.text("name") to it.text("name").replace('_', ' ') }, { v -> s.editScene { it.list("cast")[i].put("at", v) } }, Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
+                val faces = s.choices.list("wardrobe").filter { it.text("kind") == "face" }.map { "${it.optLong("id")}" to it.text("name") }
+                Choice("Face", if (c.isNull("face")) "" else "${c.optLong("face")}", listOf("" to "Their own") + faces, { v -> s.editScene { it.list("cast")[i].apply { if (v.isEmpty()) remove("face") else put("face", v.toLong()) } } }, Modifier.weight(1f))
                 IconButton({ s.editScene { it.array("cast").remove(i) } }) { Icon(Icons.Default.Close, "Remove from the scene") }
             }
         }

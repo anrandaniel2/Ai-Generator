@@ -219,7 +219,7 @@ pub const TOOLS: &[Tool] = &[
             "duration": { "type": "number", "minimum": 1, "maximum": 180 },
             "clock": { "type": "number", "minimum": 0, "maximum": 24, "description": "Hour of the day" },
             "mood": { "type": "string", "enum": compile::MOODS },
-            "cast": list(&["character", "at"], json!({ "character": { "type": "string" }, "at": spot(), "facing": facing() })),
+            "cast": list(&["character", "at"], json!({ "character": { "type": "string" }, "at": spot(), "facing": facing(), "face": { "type": "integer", "description": "A face from list_wardrobe for this scene, when the feeling isn't their usual one" } })),
             "moves": list(&["character", "start"], move_props()),
             "animations": list(&["character", "animation_id", "start"], clip_props()),
             "cameras": list(&["start", "duration", "kind", "subject"], shot_props()),
@@ -229,7 +229,7 @@ pub const TOOLS: &[Tool] = &[
             "transition": object(&[], json!({ "enter": { "type": "string", "enum": compile::TRANSITIONS }, "exit": { "type": "string", "enum": compile::TRANSITIONS }, "seconds": { "type": "number" } }))
         })),
     },
-    Tool { name: "place_character", group: Group::Edit, about: "Put a character in a scene, or change where they start.", schema: || in_scene(&["character", "at"], json!({ "character": { "type": "string" }, "at": spot(), "facing": facing() })) },
+    Tool { name: "place_character", group: Group::Edit, about: "Put a character in a scene, or change where they start.", schema: || in_scene(&["character", "at"], json!({ "character": { "type": "string" }, "at": spot(), "facing": facing(), "face": { "type": "integer", "description": "A face from list_wardrobe for this scene, when the feeling isn't their usual one" } })) },
     Tool { name: "move_character", group: Group::Edit, about: "Walk or run to a spot (routes go around furniture), or turn in place when 'to' is left out.", schema: || in_scene(&["character", "start"], move_props()) },
     Tool { name: "apply_animation", group: Group::Edit, about: "Play an animation on a character.", schema: || in_scene(&["character", "animation_id", "start"], clip_props()) },
     Tool { name: "add_camera", group: Group::Edit, about: "Add a camera shot; it lasts until the next one.", schema: || in_scene(&["start", "duration", "kind", "subject"], shot_props()) },

@@ -140,7 +140,8 @@
    "cast": [
     {
      "character": "leo",
-     "at": "gate"
+     "at": "gate",
+     "face": 7074764
     },
     {
      "character": "max",
@@ -661,7 +662,7 @@
      "sound": "rain",
      "start": 0,
      "duration": 22,
-     "volume": 0.45,
+     "volume": 0.14,
      "looped": true
     },
     {
@@ -679,10 +680,17 @@
      "looped": false
     },
     {
+     "sound": "music_dance",
+     "start": 15,
+     "duration": 7,
+     "volume": 0.3,
+     "looped": false
+    },
+    {
      "sound": "music_sad",
      "start": 0,
      "duration": 12,
-     "volume": 0.3,
+     "volume": 0.4,
      "looped": false
     }
    ],
@@ -959,7 +967,8 @@
     {
      "character": "leo",
      "at": "path",
-     "facing": "school_door"
+     "facing": "school_door",
+     "face": 616381207
     },
     {
      "character": "mia",

@@ -130,6 +130,9 @@ pub struct Placement {
     pub at: Spot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facing: Option<Facing>,
+    /// A face (catalog ID) to wear in this scene instead of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -48,7 +48,7 @@ const BRIEF: &str = r#"You direct Roblox machinima. You are given a story; you t
 
 How to work:
 1. Read list_environments, list_wardrobe and list_sounds once.
-2. Break the story into scenes. Give every character who matters a look of their own with create_character. Use R15 unless asked otherwise.
+2. Break the story into scenes. Give every character who matters a look of their own with create_character. Use R15 unless asked otherwise. A face doesn't move: where someone's feelings change, give them another 'face' in that scene's cast.
 3. For each scene, decide for every character what they are doing and feeling at each moment, then call search_animations for each different action or emotion. Choose by what the story needs: read the name, categories, length and loop of the results. Never use an id you haven't been given by a search.
 4. Write each scene with write_scene. Fix every problem it reports.
 5. Look at a few moments with capture_preview if it is offered. Fix what is wrong: someone out of frame, a back to the camera, an empty shot.
