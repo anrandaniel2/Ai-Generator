@@ -21,7 +21,7 @@ fun Story(s: Studio) {
     LazyColumn(Modifier.fillMaxSize().imePadding(), list, PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             OutlinedTextField(
-                story, { story = it }, Modifier.fillMaxWidth(), minLines = 6, enabled = !s.directing,
+                story, { story = it }, Modifier.fillMaxWidth().onFocusLost { if (!s.directing && story != s.project?.text("story")) s.edit { it.put("story", story) } }, minLines = 6, enabled = !s.directing,
                 label = { Text("Your story") },
                 placeholder = { Text("The boy enters the classroom, everyone laughs at him, and he slowly walks toward an empty seat.") },
             )
