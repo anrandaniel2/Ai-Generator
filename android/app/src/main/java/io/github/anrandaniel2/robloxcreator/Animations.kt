@@ -23,6 +23,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.json.JSONObject
+import io.github.anrandaniel2.robloxcreator.aether.Button
+import io.github.anrandaniel2.robloxcreator.aether.OutlinedButton
+import io.github.anrandaniel2.robloxcreator.aether.TextButton
+import io.github.anrandaniel2.robloxcreator.aether.IconButton
+import io.github.anrandaniel2.robloxcreator.aether.Switch
 
 @Composable
 fun Animations(s: Studio) {
@@ -153,7 +158,7 @@ private fun Detail(s: Studio, e: JSONObject, collections: List<String>, onClose:
         } else {
             Quiet("Roblox only gives this animation's file to accounts that may use it. Roblox Creator keeps its details. Sign in to try with your own account.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ onClose(); s.page = Page.Settings }) { Text(if (s.account.optBoolean("signed_in")) "Account" else "Sign in to Roblox") }
+                Button({ onClose(); s.settings("account") }) { Text(if (s.account.optBoolean("signed_in")) "Account" else "Sign in to Roblox") }
                 OutlinedButton({
                     s.work("Asking Roblox") {
                         usable = (api("library.recheck", obj("id" to id)) as JSONObject).optBoolean("available")
@@ -162,7 +167,7 @@ private fun Detail(s: Studio, e: JSONObject, collections: List<String>, onClose:
                 }) { Text("Try again") }
             }
         }
-        if (s.project != null && s.scene != null && !s.directing) AddToScene(s, id, rigs, speed, onClose)
+        if (s.project != null && s.scene != null) AddToScene(s, id, rigs, speed, onClose)
         Heading("Collections")
         Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
             fun put(name: String, on: Boolean) = s.work { api("library.collect", obj("id" to id, "name" to name, "on" to on)); mine = if (on) mine + name else mine - name }

@@ -4,6 +4,5 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
-    <color name="ink">#15171C</color>
-    <color name="tally">#F0604D</color>
+    <color name="ink">#000000</color>
 </resources>

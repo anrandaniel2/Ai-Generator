@@ -33,42 +33,49 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URL
 import java.util.Locale
+import io.github.anrandaniel2.robloxcreator.aether.Switch
+import io.github.anrandaniel2.robloxcreator.aether.AetherTheme
+import io.github.anrandaniel2.robloxcreator.aether.ProgressBarStyle
+import io.github.anrandaniel2.robloxcreator.aether.ThemeMode
+import io.github.anrandaniel2.robloxcreator.aether.ThemePalette
 
+/** The theme's colours by what they are for here, and one colour a track. */
 object Ink {
-    val back = Color(0xFF15171C)
-    val panel = Color(0xFF1E2128)
-    val raised = Color(0xFF2A2E37)
-    val text = Color(0xFFE9ECF2)
-    val quiet = Color(0xFF9AA1AF)
-    val tally = Color(0xFFF0604D)
+    val back @Composable get() = MaterialTheme.colorScheme.surface
+    val panel @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
+    val raised @Composable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+    val text @Composable get() = MaterialTheme.colorScheme.onSurface
+    val quiet @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+    val tally @Composable get() = MaterialTheme.colorScheme.primary
 
-    // One colour a track, the same everywhere.
-    val camera = Color(0xFF7C8BD9)
-    val move = Color(0xFF4F9E6A)
-    val clip = Color(0xFF3F8FC4)
-    val line = Color(0xFFB98A2E)
-    val sound = Color(0xFF9A66B5)
-    val effect = Color(0xFFB5596B)
+    // The same everywhere, and dark enough for white words.
+    val camera = Color(0xFF6474C9)
+    val move = Color(0xFF3E8757)
+    val clip = Color(0xFF2F7CB0)
+    val line = Color(0xFF9A7120)
+    val sound = Color(0xFF8856A3)
+    val effect = Color(0xFFA54C5D)
 }
 
 @Composable
-fun CreatorTheme(content: @Composable () -> Unit) {
-    val colors = darkColorScheme(
-        primary = Ink.tally, onPrimary = Color(0xFF2A0B06),
-        primaryContainer = Color(0xFF5A2A22), onPrimaryContainer = Color(0xFFFFDAD3),
-        secondary = Color(0xFFF4C95D), onSecondary = Color(0xFF2B2000),
-        secondaryContainer = Ink.raised, onSecondaryContainer = Ink.text,
-        background = Ink.back, onBackground = Ink.text,
-        surface = Ink.back, onSurface = Ink.text,
-        surfaceVariant = Ink.raised, onSurfaceVariant = Ink.quiet,
-        surfaceContainerLowest = Ink.back, surfaceContainerLow = Ink.panel, surfaceContainer = Ink.panel,
-        surfaceContainerHigh = Ink.raised, surfaceContainerHighest = Ink.raised,
-        outline = Color(0xFF596070), outlineVariant = Color(0xFF343944),
-        error = Color(0xFFFF8A78),
+fun CreatorTheme(look: JSONObject?, content: @Composable () -> Unit) {
+    val mode = when (look?.text("theme")) {
+        "light" -> ThemeMode.LIGHT
+        "dark" -> ThemeMode.DARK
+        "system" -> ThemeMode.SYSTEM
+        else -> ThemeMode.AMOLED
+    }
+    val palette = look?.text("palette") ?: "FOREST"
+    AetherTheme(
+        themeMode = mode,
+        dynamicColor = palette == "wallpaper",
+        progressBarStyle = if (look?.optBoolean("wavy", true) != false) ProgressBarStyle.SQUIGGLY else ProgressBarStyle.FLAT,
+        colorPalette = ThemePalette.entries.firstOrNull { it.name == palette } ?: ThemePalette.FOREST,
+        content = content,
     )
-    MaterialTheme(colorScheme = colors, content = content)
 }
 
 fun clock(t: Float): String = String.format(Locale.US, "%d:%04.1f", (t / 60).toInt(), t % 60)
@@ -82,13 +89,13 @@ fun Quiet(text: String, modifier: Modifier = Modifier) =
 fun Heading(text: String, modifier: Modifier = Modifier) =
     Text(text, modifier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
-/** A bottom sheet whose content scrolls. */
+/** A bottom sheet. Its content scrolls, unless a list in it does. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Ink.panel) {
+fun Sheet(onClose: () -> Unit, scrolls: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Ink.panel, sheetMaxWidth = 640.dp) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp),
+            Modifier.fillMaxWidth().then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = 20.dp).padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             content = content,
         )
@@ -122,7 +129,7 @@ fun Choice(label: String, value: String, options: List<Pair<String, String>>, on
         OutlinedTextField(
             options.firstOrNull { it.first == value }?.second ?: value,
             {},
-            Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+            Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
             readOnly = true,
             singleLine = true,
             label = { Text(label) },
@@ -157,7 +164,7 @@ fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit, note: String
 
 @Composable
 fun Tag(text: String, color: Color = Ink.raised) =
-    Text(text, Modifier.clip(RoundedCornerShape(4.dp)).background(color).padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 12.sp, color = Ink.text, maxLines = 1)
+    Text(text, Modifier.clip(RoundedCornerShape(6.dp)).background(color).padding(horizontal = 7.dp, vertical = 2.dp), fontSize = 12.sp, color = Ink.text, maxLines = 1)
 
 /** Roblox's own pictures of assets, by ID. Asked for together: a list that
  *  asks one by one is soon refused. */

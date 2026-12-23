@@ -1,0 +1,34 @@
+<!-- Texts of the components from Aether (MIT, see third_party/aether), in this app's words. -->
+<resources>
+    <string name="chat_working">Working</string>
+    <string name="subagents_all_finished">All finished</string>
+    <string name="subagents_back_to_list">Back to the helpers</string>
+    <string name="subagents_collapse">Close the helpers</string>
+    <string name="subagents_completed">Done</string>
+    <string name="subagents_deck_title">Helpers</string>
+    <string name="subagents_expand">Show the helpers</string>
+    <string name="subagents_failed">Failed</string>
+    <string name="subagents_interrupted">Interrupted</string>
+    <string name="subagents_open_chat">What it did</string>
+    <string name="subagents_queued">Waiting</string>
+    <string name="subagents_queued_count">%1$d waiting</string>
+    <string name="subagents_running_background">Working beside the director</string>
+    <string name="subagents_running_count">%1$d working</string>
+    <string name="subagents_stop">Stop</string>
+    <string name="subagents_stopped">Stopped</string>
+    <string name="subagents_working">Working</string>
+    <string name="task_list_header_count">Plan · %1$d of %2$d</string>
+    <string name="ui_all_tasks_completed">Everything is done</string>
+    <string name="ui_collapse">Collapse</string>
+    <string name="ui_collapse_task_list">Close the plan</string>
+    <string name="ui_completed">Done</string>
+    <string name="ui_expand">Expand</string>
+    <string name="ui_expand_task_list">Show the plan</string>
+    <string name="ui_failed_64">Failed</string>
+    <string name="ui_in_progress">In progress</string>
+    <string name="ui_of_completed">%1$s of %2$s done</string>
+    <string name="ui_pending">To do</string>
+    <string name="ui_refreshing_models">Refreshing the models</string>
+    <string name="ui_resize_workspace_panes">Resize the panes</string>
+    <string name="ui_task_list">The director\'s plan</string>
+</resources>

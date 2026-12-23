@@ -23,6 +23,9 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
+import io.github.anrandaniel2.robloxcreator.aether.Button
+import io.github.anrandaniel2.robloxcreator.aether.OutlinedButton
+import io.github.anrandaniel2.robloxcreator.aether.AppLinearProgressIndicator
 
 /** One encoder writing one track. The muxer starts when both know their format. */
 private class Track(val codec: MediaCodec, private val out: Mux) {
@@ -81,13 +84,15 @@ private class Mux(file: File, private val tracks: Int) {
 }
 
 /** Films every frame in the engine and encodes it with the phone's codecs. */
-suspend fun export(app: Application, width: Int, height: Int, fps: Int, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
-    val job = Native.open(Native.call("export.start".toByteArray(), obj("size" to arr(listOf(width, height)), "fps" to fps).toString().toByteArray())) as JSONObject
+suspend fun export(app: Application, resolution: Int, rateOfFrames: Int, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
+    val job = Native.open(Native.call("export.start".toByteArray(), obj("resolution" to resolution, "fps" to rateOfFrames).toString().toByteArray())) as JSONObject
     val file = File(app.cacheDir, "exports").apply { mkdirs() }.let { File(it, "film.mp4") }
     var video: MediaCodec? = null
     var audio: MediaCodec? = null
     var mux: Mux? = null
     try {
+        val (width, height) = job.getJSONArray("size").let { it.getInt(0) to it.getInt(1) }
+        val fps = job.getInt("fps")
         val frames = job.getInt("frames")
         val rate = job.getInt("rate")
         val out = Mux(file, 2).also { mux = it }
@@ -198,8 +203,9 @@ private suspend fun keep(app: Application, file: File, title: String): Uri = wit
 fun ExportSheet(s: Studio, onClose: () -> Unit) {
     val context = LocalContext.current
     val place = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { it?.let(s::savePlace) }
-    var size by remember { mutableStateOf("1280x720") }
-    var fps by remember { mutableStateOf("30") }
+    val frame = s.frame
+    var size by remember { mutableStateOf("${frame.resolution}") }
+    var fps by remember { mutableStateOf("${frame.fps}") }
     val title = s.project?.text("title")?.ifEmpty { "Film" } ?: "Film"
     val done = s.exported
     Sheet({ if (s.exporting == null) onClose() }) {
@@ -208,8 +214,8 @@ fun ExportSheet(s: Studio, onClose: () -> Unit) {
         when {
             at != null -> {
                 Text(if (at == 0f) "Getting the film ready" else "Filming, ${(at * 100).toInt()}%")
-                LinearProgressIndicator({ at }, Modifier.fillMaxWidth())
-                Quiet("Keep Roblox Creator open. Long films take a while: every frame is drawn on this phone.")
+                AppLinearProgressIndicator({ at }, Modifier.fillMaxWidth())
+                Quiet("Keep Roblox Creator open. Long films take a while: every frame is drawn on this device.")
                 OutlinedButton({ s.stopExport() }) { Text("Stop") }
             }
             done != null -> {
@@ -221,10 +227,10 @@ fun ExportSheet(s: Studio, onClose: () -> Unit) {
             }
             else -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Choice("Picture", size, listOf("848x480" to "480p", "1280x720" to "720p", "1920x1080" to "1080p", "720x1280" to "Upright 720p"), { size = it }, Modifier.weight(1f))
-                    Choice("Frames a second", fps, listOf("24", "30", "60").map { it to it }, { fps = it }, Modifier.weight(1f))
+                    Choice("Picture", size, (listOf(480, 720, 1080, 1440, 2160) + frame.resolution).distinct().sorted().map { "$it" to frame.pixels(it) }, { size = it }, Modifier.weight(1f))
+                    Choice("Frames a second", fps, (listOf(24, 30, 60) + frame.fps).distinct().sorted().map { "$it" to "$it" }, { fps = it }, Modifier.weight(1f))
                 }
-                Button({ size.split("x").map { it.toInt() }.let { (w, h) -> s.export(w / 2 * 2, h, fps.toInt(), title) } }, Modifier.fillMaxWidth()) { Text("Make the video") }
+                Button({ s.export(size.toInt(), fps.toInt(), title) }, Modifier.fillMaxWidth()) { Text("Make the video") }
                 Quiet("Or take the whole film as a Roblox place, to go on in Rustudio or Roblox Studio.")
                 OutlinedButton({ place.launch("$title.rbxl") }, Modifier.fillMaxWidth()) { Text("Save as a place file") }
             }

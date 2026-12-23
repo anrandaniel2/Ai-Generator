@@ -29,15 +29,32 @@ adb install -r "$1" || exit 1
 adb shell am start -W -n $app/.MainActivity
 sleep 12; shot start; alive start
 gone "Downloading Roblox" 200; sleep 5; shot home; alive setup
-tap "The Empty Seat" 4; shot film; alive film
+tap "Something in the forest" 2; shot starter
+tap "Open the sidebar" 2; shot sidebar
+tap "The Empty Seat" 4; shot story; alive story
+tap "Rustudio" 4; gone "Setting up the film" 40; sleep 25; shot live; alive live
+size=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); w=${size%x*}; h=${size#*x}
+adb shell input swipe $((w * 7 / 10)) $((h / 2)) $((w * 4 / 10)) $((h / 2)) 600; sleep 4; shot live-turned
+tap "What is in the scene" 3; shot live-things; tap "Leo" 5; tap "What is in the scene" 1 || true; shot live-chosen
+tap "Turn right" 5; shot live-changed; alive live-edit
+tap "Film" 5; shot film; alive film
 tap "Play the film" 5; gone "Building the set" 60; sleep 10; shot playing
 sleep 15; shot playing2; alive playing
 tap "Pause" 2
 tap "2. The empty seat" 8; shot scene2; tap "crane down, Leo" 2 || tap "static" 2; shot shot-sheet; adb shell input keyevent 4; sleep 2
-tap "Cast" 3; shot cast; tap "Leo" 12; gone "Dressing" 30; sleep 8; shot character; alive character; adb shell input keyevent 4; sleep 2
-tap "Animations" 3; shot animations; tap "dancing" 2; tap "Air Dance" 15; gone "Loading the animation" 30; sleep 6; shot preview; alive preview; adb shell input keyevent 4; sleep 2
-tap "Story" 2; shot story
-tap "Settings" 2; shot settings
+tap "More" 2; shot more; tap "Cast" 3; shot cast; tap "Leo" 12; gone "Dressing" 30; sleep 8; shot character; alive character; adb shell input keyevent 4; sleep 2
+tap "More" 2; tap "Animations" 3; shot animations; tap "dancing" 2; tap "Air Dance" 15; gone "Loading the animation" 30; sleep 6; shot preview; alive preview; adb shell input keyevent 4; sleep 2
+adb shell input keyevent 4; sleep 2
+tap "Open the sidebar" 2; tap "Settings" 3; shot settings
+for part in "Model and provider" Helpers Permissions "Roblox account" Appearance; do tap "$part" 3; shot "settings-${part// /-}"; adb shell input keyevent 4; sleep 2; done
+alive settings
+
+# The same on a tablet.
+adb shell wm size 2560x1600; adb shell wm density 280; sleep 8; shot tablet-settings; alive tablet
+adb shell input keyevent 4; sleep 2; shot tablet-story
+tap "Rustudio" 4; gone "Setting up the film" 40; sleep 25; shot tablet-live; tap "Leo" 6; shot tablet-live-chosen; alive tablet-live
+tap "Film" 8; shot tablet-film
+adb shell wm size reset; adb shell wm density reset; sleep 4
 adb shell am force-stop $app; sleep 2
 
 # A three second film, exported for real.
@@ -57,8 +74,8 @@ adb push short.json /data/local/tmp/short.json
 adb shell "run-as $app sh -c 'mkdir -p files/projects/short; cat /data/local/tmp/short.json > files/projects/short/project.json'"
 adb shell am start -W -n $app/.MainActivity; sleep 20
 gone "Downloading Roblox" 30
-tap "Short" 4; shot short
-tap "Export" 3; tap "720p" 2; tap "480p" 2; tap "Make the video" 10; shot exporting
+tap "Open the sidebar" 2; tap "Short" 4; shot short
+tap "More" 2; tap "Export" 3; tap "720p" 2; tap "480p" 2; tap "Make the video" 10; shot exporting
 gone "Keep Roblox Creator open" 200; sleep 3; shot exported; alive export
 adb exec-out run-as $app cat cache/exports/film.mp4 > emu/film.mp4
 ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,duration,sample_rate -of compact emu/film.mp4

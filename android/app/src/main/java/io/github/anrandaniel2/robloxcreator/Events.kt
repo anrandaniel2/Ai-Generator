@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.json.JSONObject
+import io.github.anrandaniel2.robloxcreator.aether.Button
+import io.github.anrandaniel2.robloxcreator.aether.TextButton
 
 private val Titles = mapOf(
     "animations" to "Animation", "moves" to "Walk or turn", "cameras" to "Camera shot", "dialogue" to "Line",
@@ -138,7 +140,7 @@ fun EventSheet(s: Studio, pick: Pick, at: Float, onClose: () -> Unit) {
             Button({
                 s.editScene { sc -> sc.array(pick.list).let { if (pick.index == null) it.put(draft) else it.put(pick.index, draft) } }
                 onClose()
-            }, enabled = whole && !s.directing) { Text(if (pick.index == null) "Add" else "Save") }
+            }, enabled = whole) { Text(if (pick.index == null) "Add" else "Save") }
             Spacer(Modifier.weight(1f))
             if (pick.index != null) TextButton({ s.editScene { it.array(pick.list).remove(pick.index) }; onClose() }) { Text("Remove") }
         }

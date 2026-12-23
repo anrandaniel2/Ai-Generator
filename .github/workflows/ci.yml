@@ -59,7 +59,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: "8.14.3" }
+        with: { gradle-version: "9.7.0" }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: rust, key: apk }
       - name: build
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: "8.14.3" }
+        with: { gradle-version: "9.7.0" }
       - run: mkdir -p android/app/src/main/jniLibs && cd android && gradle -q compileDebugKotlin lintDebug 2>&1 | tee ../out.txt; exit ${PIPESTATUS[0]}
       - if: always()
         run: bash tools/ci-report.sh kotlin out.txt
@@ -85,7 +85,7 @@ jobs:
   emulator:
     needs: apk
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

@@ -1,83 +1,441 @@
 package io.github.anrandaniel2.robloxcreator
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.anrandaniel2.robloxcreator.aether.Button
+import io.github.anrandaniel2.robloxcreator.aether.ChatShimmerText
+import io.github.anrandaniel2.robloxcreator.aether.CodeCard
+import io.github.anrandaniel2.robloxcreator.aether.CodePanel
+import io.github.anrandaniel2.robloxcreator.aether.ExpressiveDropdownMenu
+import io.github.anrandaniel2.robloxcreator.aether.ExpressiveDropdownMenuItem
+import io.github.anrandaniel2.robloxcreator.aether.ExpressiveIconButton
+import io.github.anrandaniel2.robloxcreator.aether.FilledTonalButton
+import io.github.anrandaniel2.robloxcreator.aether.FloatingSubagentDock
+import io.github.anrandaniel2.robloxcreator.aether.FloatingTaskDock
+import io.github.anrandaniel2.robloxcreator.aether.InlineActivityRow
+import io.github.anrandaniel2.robloxcreator.aether.MorphingStatusBadge
+import io.github.anrandaniel2.robloxcreator.aether.SpinningCookie
+import io.github.anrandaniel2.robloxcreator.aether.SubagentRun
+import io.github.anrandaniel2.robloxcreator.aether.SubagentStatus
+import io.github.anrandaniel2.robloxcreator.aether.TextButton
+import io.github.anrandaniel2.robloxcreator.aether.WorkState
+import io.github.anrandaniel2.robloxcreator.aether.expressiveEffectsSpec
+import io.github.anrandaniel2.robloxcreator.aether.expressiveSpatialSpec
 import org.json.JSONObject
 
-@Composable
-fun Story(s: Studio) {
-    var story by remember(s.project?.text("title")) { mutableStateOf(s.project?.text("story") ?: "") }
-    val list = rememberLazyListState()
-    LaunchedEffect(s.log.size) { if (s.log.isNotEmpty()) list.animateScrollToItem(s.log.size) }
-    LazyColumn(Modifier.fillMaxSize().imePadding(), list, PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            OutlinedTextField(
-                story, { story = it }, Modifier.fillMaxWidth().onFocusLost { if (!s.directing && story != s.project?.text("story")) s.edit { it.put("story", story) } }, minLines = 6, enabled = !s.directing,
-                label = { Text("Your story") },
-                placeholder = { Text("The boy enters the classroom, everyone laughs at him, and he slowly walks toward an empty seat.") },
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (s.directing) OutlinedButton({ s.stopDirecting() }) { Text("Stop") }
-                else Button({ s.direct(story) }, enabled = story.isNotBlank()) {
-                    Icon(Icons.Default.Videocam, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (s.scenes.isEmpty()) "Make the film" else "Direct again")
-                }
-                Spacer(Modifier.width(12.dp))
-                if (s.directing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else if (s.scenes.isNotEmpty()) TextButton({ s.page = Page.Film }) { Text("Watch it") }
-            }
-            if (s.log.isEmpty() && s.scenes.isEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Quiet("NVIDIA NIM reads your story, casts the characters, picks animations from Roblox that fit each moment, and films it on the sets. You can change everything afterwards.")
-            }
-        }
-        itemsIndexed(s.log) { _, e -> Step(e) }
+/** What a tool does, in the director's voice. */
+fun doing(tool: String, a: JSONObject?): Pair<ImageVector, String> {
+    fun of(key: String) = a?.text(key) ?: ""
+    return when (tool) {
+        "list_environments" -> Icons.Outlined.Landscape to "Looks at the sets"
+        "list_sounds" -> Icons.Outlined.MusicNote to "Listens through the sounds"
+        "list_wardrobe" -> Icons.Outlined.Checkroom to "Goes through the wardrobe"
+        "search_animations" -> Icons.Outlined.Search to "Searches animations for “${of("query")}”"
+        "find_animations_online" -> Icons.Outlined.TravelExplore to "Searches Roblox for “${of("query")}”"
+        "search_assets" -> Icons.Outlined.TravelExplore to "Searches Roblox models for “${of("query")}”"
+        "import_model" -> Icons.Outlined.Download to "Imports model ${of("asset_id")}"
+        "create_character" -> Icons.Outlined.PersonAdd to "Casts ${of("name")}"
+        "write_scene" -> Icons.Outlined.Movie to "Writes the scene ${of("title").ifEmpty { of("id") }}"
+        "build_object" -> Icons.Outlined.ViewInAr to "Builds ${of("name").ifEmpty { of("id") }.replace('_', ' ')}"
+        "edit_object" -> Icons.Outlined.ViewInAr to "Changes ${of("id").replace('_', ' ')}"
+        "edit_place" -> Icons.Outlined.Landscape to "Changes the set"
+        "place_character" -> Icons.Outlined.PersonPinCircle to "Places ${of("character")}"
+        "apply_animation" -> Icons.Outlined.DirectionsRun to "Animates ${of("character")}"
+        "move_character" -> Icons.Outlined.DirectionsWalk to "Moves ${of("character")}"
+        "add_camera" -> Icons.Outlined.Videocam to "Sets up a shot"
+        "add_line" -> Icons.Outlined.ChatBubbleOutline to "Adds a line"
+        "add_sound" -> Icons.Outlined.MusicNote to "Adds a sound"
+        "add_effect" -> Icons.Outlined.AutoAwesome to "Adds ${of("kind").ifEmpty { "an effect" }}"
+        "capture_preview" -> Icons.Outlined.PhotoCamera to "Looks at a frame of ${of("scene")}"
+        "set_format" -> Icons.Outlined.AspectRatio to "Chooses the picture: ${of("aspect")}${of("resolution").let { if (it.isEmpty()) "" else ", ${it}p" }}"
+        "set_title" -> Icons.Outlined.Title to "Calls it “${of("title")}”"
+        "run_luau" -> Icons.Outlined.Terminal to "Runs a script in the film"
+        "delegate" -> Icons.Outlined.Groups to "Hands over: ${of("title")}"
+        "plan" -> Icons.Outlined.Checklist to "Plans the work"
+        "check" -> Icons.Outlined.FactCheck to "Checks the film"
+        "finish" -> Icons.Outlined.DoneAll to "Hands the film over"
+        else -> Icons.Outlined.Build to tool.removePrefix("rustudio_").replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
 }
 
-/** What a tool does, in the director's voice. */
-private fun doing(tool: String, a: JSONObject?): String = when (tool) {
-    "list_environments" -> "Looks at the sets"
-    "list_sounds" -> "Listens through the sounds"
-    "list_wardrobe" -> "Goes through the wardrobe"
-    "search_animations" -> "Searches animations for \"${a?.text("query")}\""
-    "find_animations_online" -> "Searches Roblox for \"${a?.text("query")}\""
-    "search_assets" -> "Searches Roblox models for \"${a?.text("query")}\""
-    "import_model" -> "Imports model ${a?.text("asset_id")}"
-    "create_character" -> "Casts ${a?.text("name")}"
-    "write_scene" -> "Writes the scene ${a?.text("title")?.ifEmpty { a.text("id") }}"
-    "apply_animation" -> "Animates ${a?.text("character")}"
-    "move_character" -> "Moves ${a?.text("character")}"
-    "capture_preview" -> "Looks at a frame of ${a?.text("scene")}"
-    "run_luau" -> "Wants to run a script"
-    "check" -> "Checks the film"
-    "finish" -> "Hands the film over"
-    else -> tool.removePrefix("rustudio_").replace('_', ' ').replaceFirstChar { it.uppercase() }
+/** The conversation as it is drawn. */
+private sealed interface Item {
+    class Asked(val text: String) : Item
+    class Says(val text: String) : Item
+    class Work(val steps: MutableList<Step>) : Item
+    class Helper(val id: Int, val title: String) : Item
+    class Done(val problems: List<String>, val notes: List<String>) : Item
+    class Failed(val why: String) : Item
+}
+
+private class Step(val icon: ImageVector, val title: String, var state: WorkState, var note: String = "")
+
+/** Steps between two things the director says are one row, as in Aether. */
+private fun items(log: List<JSONObject>): List<Item> {
+    val out = ArrayList<Item>()
+    for (e in log) {
+        val kind = e.text("event")
+        if (kind == "began") out += Item.Helper(e.optInt("agent"), e.text("title"))
+        // (what a helper does is in the helpers' own panel)
+        if (e.optInt("agent") != 0) continue
+        when (kind) {
+            "asked" -> out += Item.Asked(e.text("text"))
+            "says" -> if (e.text("text").isNotBlank()) out += Item.Says(e.text("text").trim())
+            "calls" -> if (e.text("tool") != "delegate") {
+                val (icon, title) = doing(e.text("tool"), e.optJSONObject("args"))
+                val group = out.lastOrNull() as? Item.Work ?: Item.Work(ArrayList()).also { out += it }
+                group.steps += Step(icon, title, WorkState.Running)
+            }
+            "answered" -> if (e.text("tool") != "delegate") (out.lastOrNull { it is Item.Work } as? Item.Work)?.steps?.lastOrNull { it.state == WorkState.Running }?.let {
+                it.state = if (e.optBoolean("ok")) WorkState.Done else WorkState.Failed
+                if (!e.optBoolean("ok")) it.note = e.text("text")
+            }
+            "done" -> out += Item.Done(e.optJSONArray("problems").strings(), e.optJSONArray("notes").strings())
+            "failed" -> out += Item.Failed(e.text("why"))
+        }
+    }
+    return out
 }
 
 @Composable
-private fun Step(e: JSONObject) {
-    when (e.text("event")) {
-        "says" -> Text(e.text("text"))
-        "calls" -> Quiet(doing(e.text("tool"), e.optJSONObject("args")))
-        "answered" -> if (!e.optBoolean("ok")) Text(e.text("text"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        "waiting" -> Quiet(e.text("why"))
-        "failed" -> Text(e.text("why"), color = MaterialTheme.colorScheme.error)
-        "done" -> {
-            val problems = e.optJSONArray("problems").strings()
-            if (problems.isEmpty()) Heading("The film is ready to watch.")
-            else Text("Still to fix:\n" + problems.joinToString("\n"), color = MaterialTheme.colorScheme.error)
+fun Story(s: Studio) {
+    val list = rememberLazyListState()
+    val rows = remember(s.log.size, s.openId) { items(s.log) }
+    // Follows what is new, unless the reader has gone up to read.
+    val atEnd by remember { derivedStateOf { !list.canScrollForward } }
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(list.isScrollInProgress) { if (!list.isScrollInProgress) follow = atEnd }
+    LaunchedEffect(rows.size, s.log.size, s.ask) { if (rows.isNotEmpty() && follow) list.animateScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
+    var about by remember { mutableStateOf<String?>(null) }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (rows.isEmpty()) Empty(s, Modifier.weight(1f)) else LazyColumn(
+                Modifier.weight(1f).widthIn(max = 760.dp).fillMaxWidth(), list,
+                PaddingValues(16.dp, 10.dp, 16.dp, 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                itemsIndexed(rows, key = { i, _ -> i }) { i, r -> Arrive(i >= rows.size - 2) { Line(s, r, s.directing && i == rows.lastIndex) { about = it } } }
+                s.ask?.let { item(key = "ask") { Arrive(true) { Approval(s, it) } } }
+                if (s.directing && s.ask == null) item(key = "busy") {
+                    Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                        SpinningCookie(MaterialTheme.colorScheme.primary, size = 16.dp)
+                        val waiting = s.log.lastOrNull()?.takeIf { it.text("event") == "waiting" }?.text("why")
+                        val helping = s.helpers.count { it.status.active }
+                        ChatShimmerText(waiting ?: if (helping == 0) "Directing" else if (helping == 1) "Directing with a helper" else "Directing with $helping helpers", true)
+                    }
+                }
+            }
+            Composer(s, Modifier.widthIn(max = 760.dp))
         }
+        FloatingSubagentDock(s.openId, s.helpers, { about = it }, { s.stopHelper(it) }, s.draft)
+        FloatingTaskDock(s.openId, s.plan)
+    }
+    s.helpers.firstOrNull { it.id == about }?.let { h -> HelperSheet(h) { about = null } }
+}
+
+/** New rows rise into place. */
+@Composable
+private fun Arrive(moving: Boolean, content: @Composable () -> Unit) {
+    val at = remember { Animatable(if (moving) 0f else 1f) }
+    LaunchedEffect(Unit) { at.animateTo(1f, tween(320)) }
+    Box(Modifier.graphicsLayer { alpha = at.value; translationY = (1 - at.value) * 22.dp.toPx() }) { content() }
+}
+
+@Composable
+private fun Line(s: Studio, r: Item, last: Boolean, onHelper: (String) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    when (r) {
+        is Item.Asked -> BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
+            Surface(Modifier.widthIn(max = minOf(560.dp, maxWidth * 0.88f)), RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp), scheme.surfaceContainerHigh, scheme.onSurface) {
+                SelectionContainer { Text(r.text, Modifier.padding(horizontal = 15.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge) }
+            }
+        }
+        is Item.Says -> SelectionContainer { Text(r.text.replace("**", ""), Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.bodyLarge) }
+        is Item.Work -> {
+            var open by rememberSaveable { mutableStateOf(false) }
+            val now = r.steps.last()
+            val live = last && now.state == WorkState.Running
+            InlineActivityRow(
+                now.icon, now.title, if (live) WorkState.Running else if (now.state == WorkState.Failed && r.steps.size == 1) WorkState.Failed else WorkState.Done,
+                open, { open = !open }, count = r.steps.size, animateTitle = true,
+            ) {
+                r.steps.forEach { st ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(st.icon, null, Modifier.padding(top = 2.dp).size(15.dp), tint = if (st.state == WorkState.Failed) scheme.error else scheme.onSurfaceVariant)
+                        Column {
+                            Text(st.title, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            if (st.note.isNotEmpty()) Text(st.note, style = MaterialTheme.typography.bodySmall, color = scheme.error, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+        is Item.Helper -> {
+            val h = s.helpers.firstOrNull { it.id == "${r.id}" }
+            val state = when (h?.status) {
+                SubagentStatus.RUNNING, SubagentStatus.QUEUED -> WorkState.Running
+                SubagentStatus.FAILED -> WorkState.Failed
+                else -> WorkState.Done
+            }
+            InlineActivityRow(Icons.Outlined.Groups, r.title, state, false, { onHelper("${r.id}") }, detail = h?.preview?.ifEmpty { null }, content = if (h == null) null else ({}))
+        }
+        is Item.Done -> CodeCard(accent = if (r.problems.isEmpty()) WorkState.Done else WorkState.Failed) {
+            Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MorphingStatusBadge(if (r.problems.isEmpty()) WorkState.Done else WorkState.Failed, Icons.Outlined.Movie)
+                    Column {
+                        Text(if (r.problems.isEmpty()) "The film is ready to watch" else "Some things are still to fix", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        if (last || r.problems.isEmpty()) Quiet("${s.scenes.size} ${if (s.scenes.size == 1) "scene" else "scenes"} · ${s.frame}")
+                    }
+                }
+                r.problems.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.error) }
+                r.notes.take(4).forEach { Quiet(it) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ s.page = Page.Film }) { Text("Watch") }
+                    FilledTonalButton({ s.page = Page.Live }) { Text("Adjust in Rustudio") }
+                }
+            }
+        }
+        is Item.Failed -> CodeCard(accent = WorkState.Failed) {
+            Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MorphingStatusBadge(WorkState.Failed, Icons.Outlined.ErrorOutline)
+                    Text("The director stopped", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Text(r.why, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                if (!s.directing) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton({ s.direct("Go on from where you stopped.") }) { Text("Go on") }
+                    TextButton({ s.settings("ai") }) { Text("Model and key") }
+                }
+            }
+        }
+    }
+}
+
+/** The director wants to use a tool the user keeps under "ask". */
+@Composable
+fun Approval(s: Studio, ask: JSONObject) {
+    val args = ask.optJSONObject("args")
+    val script = ask.text("tool") == "run_luau"
+    val who = s.helpers.firstOrNull { it.id == ask.text("agent") }?.name
+    CodeCard(accent = WorkState.Waiting, collapsedRadius = 28.dp) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MorphingStatusBadge(WorkState.Waiting, Icons.Outlined.Shield, size = 40.dp, showOutcome = false)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (script) "Run this script in the film?" else "Allow this?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Quiet(doing(ask.text("tool"), args).second + if (who != null) ", asks the helper $who" else "")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            CodePanel(args?.text("code")?.ifEmpty { null } ?: args?.toString(2) ?: "", label = ask.text("tool"))
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton({ s.answer(false) }) { Text("Don't allow") }
+                Button({ s.answer(true) }) { Text("Allow") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HelperSheet(h: SubagentRun, onClose: () -> Unit) = Sheet(onClose) {
+    Heading(h.name)
+    Quiet(h.prompt)
+    if (h.steps.isNotEmpty()) Text("What it did", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    h.steps.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    if (h.output.isNotEmpty()) {
+        Text("What it handed back", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        SelectionContainer { Text(h.output) }
+    }
+}
+
+// The composer -------------------------------------------------------------
+
+@Composable
+private fun Composer(s: Studio, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    var plus by remember { mutableStateOf(false) }
+    var models by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(s::importModel) }
+    val can = s.draft.isNotBlank() && !s.directing
+    val outline by animateColorAsState(if (focused) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.55f), expressiveEffectsSpec(), label = "composer outline")
+    val lift by animateDpAsState(if (focused) 2.dp else 0.dp, expressiveSpatialSpec(), label = "composer lift")
+    val shape = RoundedCornerShape(24.dp)
+    Surface(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).navigationBarsPadding().border(1.dp, outline, shape), shape, scheme.surfaceContainer, shadowElevation = lift.coerceAtLeast(0.dp)) {
+        Column {
+            BasicTextField(
+                s.draft, { s.draft = it },
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp).semantics { contentDescription = "Your story" }.onFocusChanged { focused = it.isFocused },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary), maxLines = 7,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                decorationBox = { field ->
+                    Box(Modifier.heightIn(min = 46.dp).padding(top = 13.dp, bottom = 4.dp)) {
+                        if (s.draft.isEmpty()) Text(if (s.log.isEmpty() && s.scenes.isEmpty()) "What happens in your film?" else "What should be different?", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
+                        field()
+                    }
+                },
+            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    ExpressiveIconButton({ plus = true }) { Icon(painterResource(R.drawable.ic_chat_plus), "Add something", Modifier.size(19.dp), tint = scheme.onSurfaceVariant) }
+                    ExpressiveDropdownMenu(plus, { plus = false }) {
+                        ExpressiveDropdownMenuItem({ Text("Import a place or model") }, { plus = false; picker.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Outlined.FileOpen, null) }, enabled = s.project != null)
+                        ExpressiveDropdownMenuItem({ Text("Look through the animations") }, { plus = false; s.page = Page.Animations }, leadingIcon = { Icon(Icons.Outlined.DirectionsRun, null) })
+                        ExpressiveDropdownMenuItem({ Text("Helpers") }, { plus = false; s.settings("helpers") }, leadingIcon = { Icon(Icons.Outlined.Groups, null) })
+                        ExpressiveDropdownMenuItem({ Text("What the director may do") }, { plus = false; s.settings("permissions") }, leadingIcon = { Icon(Icons.Outlined.Shield, null) })
+                    }
+                }
+                Row(
+                    Modifier.weight(1f, false).clip(CircleShape).clickable(role = Role.Button) { models = true }.heightIn(min = 40.dp).padding(horizontal = 12.dp),
+                    Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
+                ) {
+                    Text(s.settings.text("model").substringAfterLast('/').ifEmpty { "Choose a model" }, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Outlined.KeyboardArrowDown, "Choose the model", Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.weight(0.01f))
+                SendButton(can, s.directing) {
+                    if (s.directing) s.stopDirecting() else {
+                        focus.clearFocus()
+                        s.direct(s.draft.trim())
+                    }
+                }
+            }
+        }
+    }
+    if (models) ModelSheet(s, s.settings.text("provider"), s.settings.text("model"), { p, m -> s.change { it.put("provider", p).put("model", m) } }) { models = false }
+}
+
+/** Square while there is nothing to send, round and bright when there is; red to stop. */
+@Composable
+private fun SendButton(can: Boolean, stop: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val fill by animateColorAsState(if (stop) scheme.error else if (can) scheme.primary else scheme.surfaceContainerHighest, expressiveEffectsSpec(), label = "send")
+    val ink by animateColorAsState(if (stop) scheme.onError else if (can) scheme.onPrimary else scheme.onSurfaceVariant, expressiveEffectsSpec(), label = "send ink")
+    val corner by animateDpAsState(if (can || stop) 22.dp else 15.dp, expressiveSpatialSpec(), label = "send shape")
+    ExpressiveIconButton(
+        onClick, Modifier.size(44.dp), can || stop, RoundedCornerShape(corner.coerceAtLeast(0.dp)),
+        IconButtonDefaults.iconButtonColors(fill, ink, fill, ink), preserveFill = true,
+    ) {
+        if (stop) Box(Modifier.size(15.dp).background(ink, RoundedCornerShape(4.dp)).semantics { contentDescription = "Stop" })
+        else Icon(painterResource(R.drawable.ic_chat_arrow_up), "Make the film", Modifier.size(20.dp))
+    }
+}
+
+// Before the first word -----------------------------------------------------
+
+private class Starter(val icon: ImageVector, val label: String, val story: String)
+
+private val Starters = listOf(
+    Starter(Icons.Outlined.School, "The empty seat", "A new boy enters the classroom. Everyone laughs at him, and he slowly walks toward the only empty seat. The girl next to it smiles and moves her bag away."),
+    Starter(Icons.Outlined.NightsStay, "Something in the forest", "Two friends camp in a dark forest. One hears a noise and goes to look with a torch. The other turns around and realises that the friend is standing right behind her, and has been the whole time."),
+    Starter(Icons.Outlined.EmojiEvents, "The last race", "A girl nobody believes in enters the city race. She falls, gets up while the crowd goes silent, and wins by a step. Her rival is the first to clap."),
+    Starter(Icons.Outlined.SentimentVerySatisfied, "The worst waiter", "It is a waiter's first day. He drops every plate, dances to hide it, and the guests think it is the show. The boss gives him a stage."),
+)
+
+@Composable
+private fun Empty(s: Studio, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    Box(modifier.fillMaxWidth(), if (typing) Alignment.BottomCenter else Alignment.Center) {
+        if (s.scenes.isNotEmpty()) Column(Modifier.widthIn(max = 480.dp).padding(24.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
+            // A film that came without a conversation, such as the demo.
+            Mark(52.dp)
+            Text(s.project?.text("title") ?: "", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Text(s.project?.text("story") ?: "", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            Quiet("${s.scenes.size} scenes · ${s.frame}")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ s.page = Page.Film }) { Text("Watch") }
+                FilledTonalButton({ s.page = Page.Live }) { Text("Adjust in Rustudio") }
+            }
+        } else if (typing) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), Arrangement.spacedBy(8.dp)) {
+            Starters.forEach { st ->
+                Row(Modifier.clip(CircleShape).background(scheme.surfaceContainerHigh).clickable { s.draft = st.story }.heightIn(min = 44.dp).padding(start = 14.dp, end = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Icon(st.icon, null, Modifier.size(17.dp), tint = scheme.primary)
+                    Text(st.label, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        } else Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+            Mark(56.dp)
+            Text("What happens in your film?", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Text("Write the story. The director casts it, builds the scenes, picks the animations and films it, while you watch in Rustudio.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Starters.chunked(2).forEachIndexed { row, pair ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+                        pair.forEachIndexed { i, st -> StarterCard(st, row * 2 + i, Modifier.weight(1f).fillMaxHeight()) { s.draft = st.story } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Comes in after the one before it, and gives under the finger. */
+@Composable
+private fun StarterCard(st: Starter, n: Int, modifier: Modifier, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val press = remember { MutableInteractionSource() }
+    val down by press.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down) 0.95f else 1f, expressiveSpatialSpec(), label = "starter")
+    val corner by animateDpAsState(if (down) 12.dp else 18.dp, expressiveSpatialSpec(), label = "starter shape")
+    val come = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { come.animateTo(1f, tween(380, 90 * n)) }
+    val shape = RoundedCornerShape(corner.coerceAtLeast(0.dp))
+    val (box, ink) = when (n % 3) { 0 -> scheme.primaryContainer to scheme.onPrimaryContainer; 1 -> scheme.tertiaryContainer to scheme.onTertiaryContainer; else -> scheme.secondaryContainer to scheme.onSecondaryContainer }
+    Column(
+        modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = come.value; translationY = (1 - come.value) * 24.dp.toPx() }
+            .clip(shape).background(scheme.surfaceContainerLow).border(1.dp, scheme.outlineVariant, shape)
+            .clickable(press, ripple(), role = Role.Button, onClick = onClick).heightIn(min = 92.dp).padding(14.dp),
+        Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(32.dp).background(box, RoundedCornerShape(10.dp)), Alignment.Center) { Icon(st.icon, null, Modifier.size(19.dp), tint = ink) }
+        Text(st.label, style = MaterialTheme.typography.titleSmall)
     }
 }

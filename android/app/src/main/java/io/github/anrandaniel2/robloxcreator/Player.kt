@@ -5,10 +5,10 @@ import android.view.SurfaceView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -20,7 +20,7 @@ private val windows = Executors.newSingleThreadExecutor()
 @Composable
 fun EngineView(s: Studio, width: Int, height: Int, modifier: Modifier, overlay: @Composable BoxScope.() -> Unit = {}) {
     Box(modifier.background(Color.Black), Alignment.Center) {
-        if (s.phase !in listOf("", "starting", "installing", "failed")) AndroidView({ context ->
+        if (s.phase !in listOf("", "starting", "installing", "failed")) key(width, height) { AndroidView({ context ->
             SurfaceView(context).apply {
                 holder.setFixedSize(width, height)
                 holder.addCallback(object : SurfaceHolder.Callback {
@@ -37,7 +37,7 @@ fun EngineView(s: Studio, width: Int, height: Int, modifier: Modifier, overlay: 
                     }
                 })
             }
-        }, Modifier.fillMaxSize())
+        }, Modifier.fillMaxSize()) }
         overlay()
     }
 }

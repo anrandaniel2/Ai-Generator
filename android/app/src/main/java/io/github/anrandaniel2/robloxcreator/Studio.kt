@@ -2,6 +2,7 @@ package io.github.anrandaniel2.robloxcreator
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
@@ -16,12 +17,36 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.anrandaniel2.robloxcreator.aether.SubagentRun
+import io.github.anrandaniel2.robloxcreator.aether.SubagentStatus
+import io.github.anrandaniel2.robloxcreator.aether.TodoItem
 import java.io.File
+import kotlin.math.roundToInt
 
-enum class Page { Home, Story, Film, Cast, Animations, Settings }
+/** The film's shape, size and rate; the director chooses them, the user may too. */
+class Frame(f: JSONObject?) {
+    val aspect = f?.text("aspect")?.ifEmpty { null } ?: "16:9"
+    val resolution = f?.optInt("resolution")?.takeIf { it > 0 } ?: 1080
+    val fps = f?.optInt("fps")?.takeIf { it > 0 } ?: 30
+    val ratio = aspect.split(":").mapNotNull { it.trim().toFloatOrNull() }.let { if (it.size == 2 && it[1] > 0) it[0] / it[1] else 16f / 9 }
+
+    /** Width and height when the shorter side has `side` pixels. */
+    fun size(side: Int): Pair<Int, Int> {
+        fun even(v: Float) = (v / 2).roundToInt() * 2
+        return if (ratio >= 1) even(side * ratio) to even(side.toFloat()) else even(side.toFloat()) to even(side / ratio)
+    }
+
+    fun pixels(side: Int) = size(side).let { "${it.first} × ${it.second}" }
+    override fun toString() = "$aspect · ${resolution}p · $fps fps"
+}
+
+/** Home is the empty conversation a new film starts from. */
+enum class Page { Home, Story, Live, Film, Cast, Animations, Settings }
 
 /** What the screens show and do. The truth is on the Rust side. */
 class Studio(app: Application) : AndroidViewModel(app) {
@@ -32,6 +57,12 @@ class Studio(app: Application) : AndroidViewModel(app) {
     var fatal by mutableStateOf<String?>(null)
         private set
     var page by mutableStateOf(Page.Home)
+
+    /** The part of the settings that is open; empty for the list. */
+    var section by mutableStateOf("")
+
+    /** What is being typed to the director. */
+    var draft by mutableStateOf("")
     var message by mutableStateOf<String?>(null)
     var busy by mutableStateOf<String?>(null)
         private set
@@ -40,12 +71,16 @@ class Studio(app: Application) : AndroidViewModel(app) {
         private set
     var project by mutableStateOf<JSONObject?>(null)
         private set
+    var openId by mutableStateOf<String?>(null)
+        private set
     var timeline by mutableStateOf<JSONObject?>(null)
         private set
     var sceneIndex by mutableIntStateOf(0)
     var choices by mutableStateOf(JSONObject())
         private set
     var settings by mutableStateOf(JSONObject())
+        private set
+    var services by mutableStateOf<List<JSONObject>>(emptyList())
         private set
 
     var engine by mutableStateOf(JSONObject())
@@ -55,15 +90,31 @@ class Studio(app: Application) : AndroidViewModel(app) {
     var ask by mutableStateOf<JSONObject?>(null)
         private set
     val log = mutableStateListOf<JSONObject>()
+    internal var helpers by mutableStateOf<List<SubagentRun>>(emptyList())
+        private set
+    var plan by mutableStateOf<List<TodoItem>>(emptyList())
+        private set
+
+    /** The live view's own state while it is open. */
+    var live by mutableStateOf<JSONObject?>(null)
+        private set
+
+    /** The film the director is at work on, which need not be the one shown. */
+    var atWork by mutableStateOf<String?>(null)
+        private set
 
     /** What the engine has open: "film", an animation's key, or nothing. */
     var shown by mutableStateOf("")
         private set
     private var revision = 0
     private var shownRevision = -1
-    private val past = ArrayDeque<String>()
     var canUndo by mutableStateOf(false)
         private set
+    var canRedo by mutableStateOf(false)
+        private set
+
+    /** Counts conversations, so an answer about the last one isn't taken for this one. */
+    private var talk = 0
     var pickFor by mutableStateOf<String?>(null)
 
     val scenes get() = project.list("scenes")
@@ -71,6 +122,7 @@ class Studio(app: Application) : AndroidViewModel(app) {
     val compiled get() = timeline.list("scenes").firstOrNull { it.text("id") == scene?.text("id") }
     val stale get() = shown == "film" && shownRevision != revision
     val phase get() = engine.text("phase")
+    val frame get() = Frame(project?.optJSONObject("frame"))
     val account: JSONObject get() = engine.optJSONObject("account") ?: JSONObject()
 
     fun start(activity: Activity) {
@@ -80,7 +132,7 @@ class Studio(app: Application) : AndroidViewModel(app) {
                 if (started) return@launch
                 projects = (api("projects") as JSONArray).objects()
                 choices = api("choices") as JSONObject
-                settings = api("settings") as JSONObject
+                loadSettings()
                 started = true
                 watch()
             } catch (e: Exception) {
@@ -89,22 +141,60 @@ class Studio(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun loadSettings() {
+        val a = api("settings") as JSONObject
+        settings = a.getJSONObject("settings")
+        services = a.list("services")
+    }
+
     private suspend fun watch() {
         var wasDirecting = false
+        // Screens only draw again for what has changed.
+        val last = HashMap<String, String>()
+        fun news(key: String, v: Any?) = v.toString().let { last.put(key, it) != it }
         while (viewModelScope.isActive) {
-            val s = runCatching { api("state", obj("from" to log.size)) as JSONObject }.getOrNull()
-            if (s != null) {
-                engine = s.optJSONObject("engine") ?: JSONObject()
-                log.addAll(s.list("log"))
-                ask = s.optJSONObject("ask")
+            val at = talk
+            val s = runCatching { api("state", obj("from" to if (project == null) Int.MAX_VALUE else log.size)) as JSONObject }.getOrNull()
+            if (s != null && at == talk) {
+                s.optJSONObject("engine").let { if (news("engine", it)) engine = it ?: JSONObject() }
+                s.optJSONObject("live").let { if (news("live", it)) live = it }
+                s.optJSONObject("ask").let { if (news("ask", it)) ask = it }
+                if (news("helpers", s.optJSONArray("helpers"))) helpers = s.list("helpers").map(::helper)
+                if (news("plan", s.optJSONArray("plan"))) plan = s.list("plan").map(::step)
+                canUndo = s.optInt("undo") > 0
+                canRedo = s.optInt("redo") > 0
+                val lines = s.list("log")
+                if (project != null) log.addAll(lines)
                 directing = s.optBoolean("directing")
-                // Scenes appear as the director writes them.
-                if (directing && s.list("log").isNotEmpty() || wasDirecting && !directing) runCatching { take(api("project") as JSONObject) }
+                if (!directing) atWork = null
+                // Scenes appear as the director writes them, and changes made
+                // by hand in the live view come back from there.
+                val edited = news("edits", "${s.optInt("undo")} ${s.optInt("redo")}") && page == Page.Live
+                if (project != null && (edited || directing && lines.isNotEmpty() || wasDirecting && !directing)) runCatching { take(api("project") as JSONObject) }
+                if (wasDirecting && !directing) runCatching { refreshProjects() }
                 wasDirecting = directing
+                signInCode()
             }
-            delay(if (page == Page.Film && phase == "ready") 60 else 300)
+            delay(if (page in listOf(Page.Film, Page.Live) && phase == "ready") 60 else 250)
         }
     }
+
+    private fun helper(h: JSONObject): SubagentRun {
+        val state = when (h.text("state")) {
+            "running" -> SubagentStatus.RUNNING
+            "done" -> SubagentStatus.COMPLETED
+            "failed" -> SubagentStatus.FAILED
+            else -> SubagentStatus.STOPPED
+        }
+        val id = h.optInt("id")
+        val steps = log.filter { it.optInt("agent") == id && it.text("event") == "calls" }.map { doing(it.text("tool"), it.optJSONObject("args")).second }
+        return SubagentRun("$id", h.text("title"), h.text("task"), state, steps, if (state.active) h.text("now") else "", if (state.active) "" else h.text("now"))
+    }
+
+    private fun step(t: JSONObject) = TodoItem(
+        t.text("text"),
+        when (t.text("state")) { "done" -> TodoItem.Status.COMPLETED; "doing" -> TodoItem.Status.IN_PROGRESS; else -> TodoItem.Status.PENDING },
+    )
 
     /** Runs something slow, showing `what` meanwhile and what went wrong after. */
     fun work(what: String? = null, body: suspend () -> Unit): Job = viewModelScope.launch {
@@ -129,32 +219,63 @@ class Studio(app: Application) : AndroidViewModel(app) {
         projects = (api("projects") as JSONArray).objects()
     }
 
-    fun openProject(id: String) = work {
+    private suspend fun open(id: String) {
         val p = api("project.open", obj("id" to id)) as JSONObject
-        past.clear()
-        canUndo = false
+        talk++
         log.clear()
-        sceneIndex = 0
+        if (openId != id) {
+            leaveFilm()
+            sceneIndex = 0
+        }
+        openId = id
         take(p)
-        leaveFilm()
-        page = if (scenes.isEmpty()) Page.Story else Page.Film
     }
 
-    fun newProject(title: String) = work {
-        val id = (api("project.new", obj("title" to title)) as JSONObject).getString("id")
-        refreshProjects()
-        openProject(id)
+    fun openProject(id: String) = work {
+        if (openId != id || project == null) open(id)
+        page = Page.Story
     }
 
     fun deleteProject(id: String) = work {
         api("project.delete", obj("id" to id))
+        if (openId == id) home()
         refreshProjects()
     }
 
+    /** An empty page for the next film. */
     fun home() {
         leaveFilm()
+        talk++
+        log.clear()
+        project = null
+        timeline = null
+        openId = null
         page = Page.Home
         work { refreshProjects() }
+    }
+
+    /** Back from wherever this is: a part of the settings, the settings, a page beside the story. */
+    fun back() {
+        if (page == Page.Settings && section.isNotEmpty()) section = ""
+        else page = if (project == null) Page.Home else Page.Story
+    }
+
+    fun settings(at: String = "") {
+        section = at
+        page = Page.Settings
+    }
+
+    private val turns = Mutex()
+
+    /** The live view: the film as it is being made. */
+    suspend fun watchLive(on: Boolean) = turns.withLock {
+        if (on) {
+            shown = ""
+            runCatching { api("live.open") }.onFailure { message = it.message }
+        } else {
+            runCatching { api("live.close"); api("play", obj("on" to false)) }
+            live = null
+        }
     }
 
     fun leaveFilm() {
@@ -167,21 +288,21 @@ class Studio(app: Application) : AndroidViewModel(app) {
     fun edit(change: (JSONObject) -> Unit) {
         val before = project ?: return
         val next = before.copy().also(change)
-        past.addLast(before.toString())
-        if (past.size > 50) past.removeFirst()
-        put(next)
+        project = next
+        // What it was before goes along: the director may be changing the
+        // same film, and only what was changed here is changed there.
+        work { take(api("project.put", obj("project" to next, "base" to before)) as JSONObject) }
     }
 
     fun editScene(change: (JSONObject) -> Unit) = edit { p -> p.list("scenes").getOrNull(sceneIndex)?.let(change) }
 
-    fun undo() {
-        put(JSONObject(past.removeLastOrNull() ?: return))
-    }
+    fun undo() = work { take(api("undo") as JSONObject) }
+    fun redo() = work { take(api("redo") as JSONObject) }
 
-    private fun put(next: JSONObject) {
-        canUndo = past.isNotEmpty()
-        project = next
-        work { take(api("project.put", obj("project" to next)) as JSONObject) }
+    /** One of the director's own tools, used by hand. */
+    fun tool(name: String, args: JSONObject) = work {
+        api("tool", obj("name" to name, "args" to args))
+        take(api("project") as JSONObject)
     }
 
     // The engine ------------------------------------------------------------
@@ -210,6 +331,8 @@ class Studio(app: Application) : AndroidViewModel(app) {
         api("play", obj("on" to on))
     }
 
+    fun resume() = work { api("play", obj("on" to true)) }
+
     fun pause() = work { api("play", obj("on" to false)) }
 
     fun seek(t: Float) = work { if (shown == "film") api("seek", obj("time" to t)) }
@@ -229,28 +352,77 @@ class Studio(app: Application) : AndroidViewModel(app) {
 
     // Director --------------------------------------------------------------
 
+    /** The key kept for a service. */
+    fun keyOf(service: String) = keys["key:$service"]
+
     fun direct(story: String) = work {
-        val key = keys["nim"]
-        if (key.isEmpty()) {
-            message = "Add your NVIDIA API key first."
-            page = Page.Settings
+        val service = services.firstOrNull { it.text("id") == settings.text("provider") } ?: JSONObject()
+        if (keyOf(service.text("id")).isEmpty() && !service.text("url").startsWith("http://")) {
+            message = "Add your ${service.text("name")} API key first."
+            settings("ai")
             return@work
         }
-        past.addLast(project.toString())
-        canUndo = true
-        leaveFilm()
-        api("direct", obj("story" to story, "key" to key, "mcp_token" to keys["mcp"]))
-        log.clear()
+        if (project == null) {
+            val id = (api("project.new", obj("title" to "")) as JSONObject).getString("id")
+            refreshProjects()
+            open(id)
+            page = Page.Story
+        }
+        val all = JSONObject()
+        services.forEach { all.put(it.text("id"), keyOf(it.text("id"))) }
+        api("direct", obj("story" to story, "keys" to all, "mcp_token" to keys["mcp"]))
+        draft = ""
+        atWork = openId
         directing = true
     }
+
+    fun stopHelper(id: String) = work { api("helper.stop", obj("id" to id.toInt())) }
 
     fun stopDirecting() = work { api("direct.stop") }
     fun answer(allow: Boolean) = work { ask = null; api("direct.answer", obj("allow" to allow)) }
 
     fun saveSettings(s: JSONObject) = work {
-        api("settings.put", obj("settings" to s))
+        val was = settings
         settings = s
+        try {
+            api("settings.put", obj("settings" to s))
+            loadSettings()
+        } catch (e: Refused) {
+            settings = was
+            throw e
+        }
     }
+
+    fun change(f: (JSONObject) -> Unit) = saveSettings(settings.copy().also(f))
+
+    // Roblox account --------------------------------------------------------
+
+    /** Waiting for the code, to open Roblox's app with it. */
+    private var signing = false
+
+    fun signIn() = work {
+        signing = true
+        api("sign_in")
+    }
+
+    private fun signInCode() {
+        if (signing && account.text("link").isNotEmpty()) {
+            signing = false
+            openRoblox()
+        }
+    }
+
+    /** Roblox's own app, at its page for the code that is being waited for. */
+    fun openRoblox() {
+        val app = getApplication<Application>()
+        fun go(url: String) = runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        if (account.text("link").isNotEmpty() && !go(account.text("link"))) {
+            noRoblox = true
+        }
+    }
+
+    /** Roblox's app isn't on this device. */
+    var noRoblox by mutableStateOf(false)
 
     // Files -----------------------------------------------------------------
 
@@ -272,23 +444,24 @@ class Studio(app: Application) : AndroidViewModel(app) {
 
     var exporting by mutableStateOf<Float?>(null)
         private set
+    var exportOpen by mutableStateOf(false)
     var exported by mutableStateOf<File?>(null)
         private set
     private var exportJob: Job? = null
 
-    fun export(width: Int, height: Int, fps: Int, title: String) {
+    fun export(resolution: Int, fps: Int, title: String) {
         exported = null
         exporting = 0f
         shown = ""
         exportJob = work {
             try {
-                val f = export(getApplication(), width, height, fps) { exporting = it }
+                val f = export(getApplication(), resolution, fps) { exporting = it }
                 keepFilm(getApplication(), f, title)
                 exported = f
             } catch (e: IllegalStateException) {
                 // (what a codec throws, a CancellationException aside)
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                message = "This phone's encoder stopped: ${e.message}. A smaller picture may work."
+                message = "This device's encoder stopped: ${e.message}. A smaller picture may work."
             } finally {
                 exporting = null
             }

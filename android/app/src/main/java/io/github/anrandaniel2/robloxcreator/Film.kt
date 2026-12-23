@@ -23,6 +23,11 @@ import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.roundToInt
+import io.github.anrandaniel2.robloxcreator.aether.OutlinedButton
+import io.github.anrandaniel2.robloxcreator.aether.TextButton
+import io.github.anrandaniel2.robloxcreator.aether.IconButton
+import io.github.anrandaniel2.robloxcreator.aether.FilledIconButton
+import io.github.anrandaniel2.robloxcreator.aether.SettingsChoiceGroup
 
 /** Something on the timeline: `list[index]` of the scene. */
 data class Pick(val list: String, val index: Int?)
@@ -32,7 +37,7 @@ fun Film(s: Studio) {
     var pick by remember { mutableStateOf<Pick?>(null) }
     var sceneSheet by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
-    var exporting by remember { mutableStateOf(false) }
+    var shaping by remember { mutableStateOf(false) }
     val starts = remember(s.project) { s.scenes.runningFold(0f) { t, sc -> t + sc.number("duration") } }
     val showing = s.shown == "film"
     // The scene on screen is the one on the timeline while the film runs.
@@ -41,10 +46,15 @@ fun Film(s: Studio) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        EngineView(s, 1280, 720, Modifier.fillMaxWidth().aspectRatio(16f / 9)) {
+        val (w, h) = s.frame.size(720)
+        // An upright film leaves room for its timeline.
+        BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black), Alignment.Center) {
+        val high = minOf(maxWidth / s.frame.ratio, androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * 0.5f)
+        EngineView(s, w, h, Modifier.size(high * s.frame.ratio, high)) {
             if (!showing) FilledIconButton({ s.play(true) }, Modifier.size(64.dp), enabled = s.scenes.isNotEmpty() && s.busy == null && s.phase in listOf("idle", "ready")) {
                 Icon(Icons.Default.PlayArrow, "Play the film", Modifier.size(36.dp))
             }
+        }
         }
         val time = if (showing) s.engine.number("time") else starts.getOrElse(s.sceneIndex) { 0f }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -54,7 +64,7 @@ fun Film(s: Studio) {
             }
             Slider(time.coerceIn(0f, max(starts.last(), 0.1f)), { s.seek(it) }, Modifier.weight(1f), enabled = showing && !s.stale, valueRange = 0f..max(starts.last(), 0.1f))
             Text("${clock(time)} / ${clock(starts.last())}", Modifier.padding(horizontal = 8.dp), fontSize = 12.sp, color = Ink.quiet)
-            IconButton({ exporting = true }, enabled = s.scenes.isNotEmpty() && !s.directing) { Icon(Icons.Default.IosShare, "Export") }
+            IconButton({ s.exportOpen = true }, enabled = s.scenes.isNotEmpty() && !s.directing) { Icon(Icons.Default.IosShare, "Export") }
         }
         if (s.stale) Row(Modifier.fillMaxWidth().background(Ink.raised).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("The picture is from before your change.", Modifier.weight(1f), fontSize = 13.sp)
@@ -74,7 +84,8 @@ fun Film(s: Studio) {
                     }
                 }, { Text("${i + 1}. ${sc.text("title").ifEmpty { sc.text("id") }}") }, trailingIcon = if (i == s.sceneIndex) ({ Icon(Icons.Default.Tune, "Scene settings", Modifier.size(18.dp)) }) else null)
             }
-            AssistChip({ newScene(s); sceneSheet = true }, { Text("Scene") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) }, enabled = !s.directing)
+            AssistChip({ newScene(s); sceneSheet = true }, { Text("Scene") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
+            AssistChip({ shaping = true }, { Text("${s.frame}") }, leadingIcon = { Icon(Icons.Default.AspectRatio, null, Modifier.size(18.dp)) })
         }
         val scene = s.scene
         if (scene == null) {
@@ -101,7 +112,8 @@ fun Film(s: Studio) {
     }
     pick?.let { p -> EventSheet(s, p, max(0f, if (showing) s.engine.number("time") - starts[s.sceneIndex] else 0f)) { pick = null } }
     if (sceneSheet && s.scene != null) SceneSheet(s) { sceneSheet = false }
-    if (exporting) ExportSheet(s) { exporting = false }
+    if (s.exportOpen) ExportSheet(s) { s.exportOpen = false }
+    if (shaping) PictureSheet(s) { shaping = false }
 }
 
 @Composable
@@ -205,11 +217,12 @@ private fun Timeline(s: Studio, scene: JSONObject, playhead: Float, onSeek: (Flo
             }
             Box(Modifier.weight(1f).horizontalScroll(along)) {
                 Column(Modifier.width((end * zoom).dp + 24.dp)) {
+                    val quiet = Ink.quiet
                     Canvas(Modifier.fillMaxWidth().height(26.dp).pointerInput(px, end) { detectTapGestures { onSeek((it.x / px).coerceIn(0f, end - 0.05f)) } }) {
                         val step = if (zoom < 20f) 5 else 1
                         for (t in 0..end.toInt()) if (t % step == 0) {
                             val tall = t % 5 == 0
-                            drawLine(Ink.quiet.copy(alpha = if (tall) 0.9f else 0.4f), androidx.compose.ui.geometry.Offset(t * px, size.height), androidx.compose.ui.geometry.Offset(t * px, size.height * if (tall) 0.45f else 0.7f), 2f)
+                            drawLine(quiet.copy(alpha = if (tall) 0.9f else 0.4f), androidx.compose.ui.geometry.Offset(t * px, size.height), androidx.compose.ui.geometry.Offset(t * px, size.height * if (tall) 0.45f else 0.7f), 2f)
                         }
                     }
                     tracks.forEach { (_, bars) ->
@@ -237,9 +250,9 @@ private fun TrackBar(s: Studio, b: Bar, zoom: Float, px: Float, onPick: (Pick) -
             .padding(end = 1.dp)
             .clip(RoundedCornerShape(5.dp))
             .background(if (drag != 0f) b.color else b.color.copy(alpha = 0.8f))
-            .clickable(enabled = !s.directing) { onPick(b.pick) }
-            .pointerInput(b.pick, px, s.directing) {
-                if (!s.directing) detectDragGesturesAfterLongPress(
+            .clickable { onPick(b.pick) }
+            .pointerInput(b.pick, px) {
+                detectDragGesturesAfterLongPress(
                     onDragEnd = {
                         val to = ((current.from + drag / px).coerceAtLeast(0f) * 10).roundToInt() / 10f
                         if (to != current.from) s.editScene { it.list(current.pick.list)[current.pick.index!!].put("start", to.toString().toDouble()) } else drag = 0f
@@ -323,4 +336,29 @@ private fun SceneSheet(s: Studio, onClose: () -> Unit) {
         confirmButton = { TextButton({ deleting = false; onClose(); s.edit { it.array("scenes").remove(s.sceneIndex) } }) { Text("Delete") } },
         dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
     )
+}
+
+/** The film's shape and size. The director chooses them; this is to disagree. */
+@Composable
+private fun PictureSheet(s: Studio, onClose: () -> Unit) = Sheet(onClose) {
+    val f = s.frame
+    fun set(aspect: String = f.aspect, resolution: Int = f.resolution, fps: Int = f.fps) = s.tool("set_format", obj("aspect" to aspect, "resolution" to resolution, "fps" to fps))
+    Heading("Picture")
+    Quiet("The director picks what suits the story. ${f.pixels(f.resolution)} pixels now.")
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp), Alignment.Bottom) {
+        listOf("16:9", "9:16", "1:1", "4:5", "4:3", "21:9").forEach { a ->
+            val r = a.split(":").map { it.toFloat() }.let { it[0] / it[1] }
+            val on = a == f.aspect
+            Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable { set(aspect = a) }.background(if (on) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                Box(Modifier.size(56.dp), Alignment.Center) {
+                    Box(Modifier.size(if (r >= 1) 52.dp else 52.dp * r, if (r >= 1) 52.dp / r else 52.dp).border(2.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, RoundedCornerShape(5.dp)))
+                }
+                Text(a, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+    Text("Resolution", style = MaterialTheme.typography.labelLarge)
+    SettingsChoiceGroup(listOf(720, 1080, 1440, 2160).map { it to "${it}p" }, { it == f.resolution }, { set(resolution = it) })
+    Text("Frames a second", style = MaterialTheme.typography.labelLarge)
+    SettingsChoiceGroup(listOf(24, 30, 60).map { it to "$it" }, { it == f.fps }, { set(fps = it) })
 }

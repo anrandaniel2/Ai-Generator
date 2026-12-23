@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
+import io.github.anrandaniel2.robloxcreator.aether.TextButton
 
 private val Skins = listOf(0xFFF5CDAA, 0xFFEAB892, 0xFFD1976B, 0xFFB4805A, 0xFFA06E4B, 0xFF7C5C46, 0xFF5A4030, 0xFFF2F3F3, 0xFFF5CD30)
 private fun rgb(c: Long) = arr(listOf((c shr 16) and 255, (c shr 8) and 255, c and 255))
@@ -33,7 +34,7 @@ fun Cast(s: Studio) {
             if (people.isEmpty()) item { Quiet("Nobody yet. The director casts the story, or add someone here.") }
             items(people, key = { it.text("id") }) { c ->
                 val a = c.optJSONObject("avatar") ?: JSONObject()
-                Surface(Modifier.fillMaxWidth().clickable { open = c.text("id") }, shape = RoundedCornerShape(12.dp), color = Ink.panel) {
+                Surface(Modifier.fillMaxWidth().clickable { open = c.text("id") }, shape = RoundedCornerShape(20.dp), color = Ink.panel) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (a.text("kind") == "outfit") Thumbnail(listOf(a.optLong("shirt"), a.optLong("face")).firstOrNull { it != 0L } ?: 0L, Modifier.size(48.dp))
                         else Tag("Roblox user")
