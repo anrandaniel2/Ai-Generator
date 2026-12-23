@@ -86,6 +86,11 @@ pub fn get(key: &str) -> Option<&'static Ready> {
     shelf().effects.iter().find(|e| e.key == key)
 }
 
+/// Every effect's key, in the order of the pictures the app has of them.
+pub fn keys() -> Vec<&'static str> {
+    shelf().effects.iter().map(|e| e.key.as_str()).collect()
+}
+
 /// The catalogue's effects for some words, best first; all of a kind for none.
 pub fn search(text: &str, kind: &str, limit: usize) -> Vec<&'static Ready> {
     let stem = |w: &str| if w.len() > 3 { w.trim_end_matches("ing").trim_end_matches('s').trim_end_matches('e').to_string() } else { w.to_string() };

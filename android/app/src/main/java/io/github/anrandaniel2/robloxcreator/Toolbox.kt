@@ -27,13 +27,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.anrandaniel2.robloxcreator.aether.SpinningCookie
@@ -233,10 +237,11 @@ private fun ColumnScope.Effects(e: Editor) {
 private fun Effect(e: Editor, v: JSONObject, icon: ImageVector, which: JSONObject, once: Boolean, onPlace: (() -> Unit)? = null) {
     val on = e.trying?.toString() == which.toString()
     Row(
-        Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) Rs.picked else Rs.dark).clickable(onClickLabel = "Preview") { e.tryOut(which, v.text("name")) }.height(48.dp).padding(start = 9.dp, end = 4.dp),
+        Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) Rs.picked else Rs.dark).clickable(onClickLabel = "Preview") { e.tryOut(which, v.text("name")) }.height(50.dp).padding(start = 6.dp, end = 4.dp),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(19.dp), tint = Rs.effect)
+        val n = remember(e.s.choices, which) { e.s.choices.optJSONArray("vfx_order").strings().indexOf(which.text("vfx")) }
+        if (n >= 0) Moment(n, Modifier.size(38.dp).clip(RoundedCornerShape(6.dp))) else Box(Modifier.size(38.dp), Alignment.Center) { Icon(icon, null, Modifier.size(19.dp), tint = Rs.effect) }
         Column(Modifier.weight(1f)) {
             Text(v.text("name"), fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(if (once) "Once, ${secs(v.number("seconds"))}" else "Goes on", color = Rs.dim, fontSize = 10.5.sp, lineHeight = 13.sp, maxLines = 1)
@@ -244,6 +249,13 @@ private fun Effect(e: Editor, v: JSONObject, icon: ImageVector, which: JSONObjec
         if (onPlace != null) Box(Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onPlace), Alignment.Center) { Icon(Icons.Outlined.AddCircleOutline, "Place ${v.text("name")}", Modifier.size(18.dp), tint = Rs.pick) }
         else Icon(Icons.Outlined.PlayArrow, null, Modifier.padding(end = 6.dp).size(16.dp), tint = Rs.dim)
     }
+}
+
+/** The picture of a library effect; `tools/sheet.py` puts ten in a row. */
+@Composable
+private fun Moment(n: Int, modifier: Modifier) {
+    val sheet = ImageBitmap.imageResource(R.drawable.vfx_sheet)
+    Image(remember(sheet, n) { BitmapPainter(sheet, IntOffset(n % 10 * 96, n / 10 * 96), IntSize(96, 96)) }, null, modifier)
 }
 
 /** Photographed surfaces from Poly Haven; first looked at, then downloaded. */

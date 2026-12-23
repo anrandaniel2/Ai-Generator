@@ -15,6 +15,7 @@ Nothing is generated as video. The film is a Roblox place that runs, so it can a
 | `third_party/rustudio` | [Rustudio](https://github.com/rustudio-org/rustudio), unmodified, as a submodule. It provides place files, avatars, R6 and R15 rigs, Luau, animation playback, lighting, particles, sound, sign-in and rendering. |
 | `library/library.json` | 530 real Roblox animations with their IDs, creators, lengths and rigs. Details only; the keyframes come from Roblox when a film plays. |
 | `library/sounds.tsv` | 12,665 songs, ambient recordings and sound effects in the public domain: where each is, its length, loudness and what it is about. A film downloads the ones it uses. Collected by `tools/harvest-sounds.py`. |
+| `library/vfx.json` | 84 particle effects: fire, smoke, explosions, auras, hits, magic, weather, feelings. Settings only; `tools/make-vfx.py` writes it. |
 | `library/demo.json` | *The Empty Seat*, the five-scene demo. It is in the app at the first start. |
 
 ## Animations
@@ -30,6 +31,9 @@ The library was collected by `rust/director/examples/harvest.rs` using signed-ou
 The model gets the story and a set of tools: search animations, look at sets, cast and dress characters, stage moves, put animations, lines, shots, sounds and effects on the timeline, look at rendered frames, and run Luau in the film. Its instructions (`BRIEF` and `CRAFT` in `agent.rs`) say when to use which, and only name tools it really has.
 
 - **Seeing**: `capture_preview` answers with a storyboard, one frame for each shot of a scene, or with any moments asked for. `preview_animation` shows an animation in six steps.
+- **Maps**: `create_map` makes a set of the model's own, outdoors or a room, out of ground, walls, over 40 kinds of ready-made scenery and its own parts, with named marks to act on. `preview_map` shows it from above and from its marks; `extend_map` changes it.
+- **Textures**: `search_textures` and `import_texture` bring photographed surfaces from [Poly Haven](https://polyhaven.com) into the film, for the maps and anything else made of parts.
+- **Effects**: `search_vfx` looks through the library, `find_vfx_online` through the Creator Store. `preview_vfx` shows several moments of an effect before `import_vfx` brings it into the film.
 - **Animating**: `create_animation` makes a new animation out of keyframes with joint angles, for what the library doesn't have. It becomes a Roblox `KeyframeSequence`, is kept in the library under *Custom*, and is saved with the place.
 - **Voices**: with an NVIDIA API key, lines are spoken by [Magpie TTS](https://build.nvidia.com/nvidia/magpie-tts-multilingual). The director casts a voice for each character and a tone for each line; both can be heard and changed under *Cast* and on the timeline.
 - **Sounds**: `search_sounds` looks through the catalogue by mood, instrument or what makes the sound.
@@ -55,7 +59,15 @@ Rustudio has its own MCP server for a place open in its editor. If its address a
 
 ## The Rustudio tab
 
-The open film runs in Rustudio's engine while the director works, and each change goes into it without a restart where that is possible. Drag to look around, pinch to come closer, use the stick to walk. Tap a character or an object to move it, turn it, scale it, paint it or remove it. A hand edit and the director's work at the same moment are merged; the hand wins.
+The open film runs in Rustudio's engine while the director works, and each change goes into it without a restart where that is possible. Around the picture is an editor laid out like Rustudio's own:
+
+- the **ribbon**: select, move, scale, rotate and transform with a grid and an angle to snap to; new parts, lights, scenery, characters; material and colour; the scene's place, hour and mood; new shots, lines, sounds and animations.
+- the **Explorer**: everything in the scene as a tree, down to single parts.
+- **Properties**: place, rotation, size, colour, material, transparency, light, collision, timing. A character's animations, walks and lines, and the scene's shots, open from here.
+- the **Toolbox**: scenery, effects, textures and models. An effect plays in the picture by itself first, and is imported only when that is asked for.
+- the **Output**: what the director does.
+
+Drag to look around, pinch to come closer, use the stick to walk. On a tablet the docks stand beside the picture and the editor can take the whole window; on a phone one dock at a time opens under it. A hand edit and the director's work at the same moment are merged; the hand wins.
 
 ## Signing in
 
@@ -87,6 +99,8 @@ If you pass the app on, pass on its source too, including the submodule at the c
 Roblox's animations, avatar items, music and default content belong to Roblox and their creators. None are in this repository; they are downloaded from Roblox at run time. Fourteen sound effects are synthesised by `rust/director/src/sfx.rs`.
 
 The songs and sounds of `library/sounds.tsv` were given to the public domain (CC0 1.0) by their authors, whose names are in the file. Most are from [OpenGameArt](https://opengameart.org), through the copies at [zuujis-cc0](https://github.com/zuujis-cc0) and [open-game-sfx-index](https://github.com/Mcamento8/open-game-sfx-index), and from [FreePD](https://github.com/0lhi/FreePD). None are in this repository.
+
+Textures are by the artists of [Poly Haven](https://polyhaven.com), CC0. Ready-made effects are by [KanzeroG](https://github.com/KanzeroG/roblox-vfx-animation) and from [steal-a-template](https://github.com/imafreakandyalldontknowit67/steal-a-template), both MIT; the others use sprites by [Kenney](https://kenney.nl), CC0. See `third_party/vfx/`.
 
 Web search, the sorting of commands by risk, and the connection to Shizuku follow Aether's. Shizuku's API is under the Apache License 2.0 (© RikkaApps).
 

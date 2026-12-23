@@ -1,8 +1,20 @@
 #!/usr/bin/env python3
 """Pictures of effects, twelve to a sheet with their names, and the best moment
 of each as one small picture for the app.   sheet.py OUT_STEM FILE..."""
-import json, os, sys
-from PIL import Image, ImageDraw, ImageStat
+import json, os, statistics, sys
+from PIL import Image, ImageChops, ImageDraw, ImageStat
+
+
+
+def told(crop):
+    """How much stands out from the empty stage, which is the same along a row."""
+    w, h = crop.size
+    empty = Image.new("RGB", (1, h))
+    px = crop.load()
+    for y in range(h):
+        empty.putpixel((0, y), tuple(int(statistics.median(px[x, y][c] for x in range(0, w, 9))) for c in range(3)))
+    return sum(ImageStat.Stat(ImageChops.difference(crop, empty.resize((w, h)))).mean)
+
 
 out, files = sys.argv[1], sys.argv[2:]
 for n in range(0, len(files), 12):
@@ -31,9 +43,9 @@ for i, k in enumerate(keys):
             if x + 420 > pic.width:
                 continue
             crop = pic.crop((x + 80, y + 20, x + 340, y + 280))
-            told = sum(ImageStat.Stat(crop).stddev)
-            if best is None or told > best[0]:
-                best = (told, crop)
-    print(f"{k} {best[0]:.0f}")
+            much = told(crop)
+            if best is None or much > best[0]:
+                best = (much, crop)
+    print(f"{k} {best[0]:.1f}")
     small.paste(best[1].resize((96, 96), Image.LANCZOS), (i % 10 * 96, i // 10 * 96))
 small.save(f"{out}-small.png")

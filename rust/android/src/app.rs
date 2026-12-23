@@ -791,7 +791,7 @@ impl App {
                 })).collect::<Vec<_>>(),
                 "materials": sets::MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>(),
                 "scenery": maps::SCENERY.iter().map(|s| json!({ "id": s.0, "about": s.1 })).collect::<Vec<_>>(),
-                "vfx_kinds": vfx::KINDS,
+                "vfx_kinds": vfx::KINDS, "vfx_order": vfx::keys(),
                 "effects": compile::EFFECTS, "moods": compile::MOODS, "transitions": compile::TRANSITIONS,
                 "categories": CATEGORIES.iter().map(|c| c.0).collect::<Vec<_>>(),
                 "sounds": lock(&self.library).sounds, "wardrobe": lock(&self.library).wardrobe,
