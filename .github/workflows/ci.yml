@@ -3,7 +3,7 @@ on:
   push:
     branches: [main, "arena/**"]
   pull_request:
-concurrency: { group: "ci-${{ github.ref }}", cancel-in-progress: true }
+# A job that takes long finishes for the commit it began with; the newest one waits for it.
 permissions:
   contents: write
   checks: write
@@ -12,6 +12,7 @@ env:
   CARGO_INCREMENTAL: 0
 jobs:
   director:
+    concurrency: { group: "director-${{ github.ref }}", cancel-in-progress: true }
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +25,7 @@ jobs:
         run: bash tools/ci-report.sh director out.txt
         env: { GH_TOKEN: "${{ github.token }}" }
   film:
+    concurrency: { group: "film-${{ github.ref }}", cancel-in-progress: false }
     # Renders the demo in the engine, on a software GPU.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -50,6 +52,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: the-empty-seat, path: the-empty-seat.mp4 }
   apk:
+    concurrency: { group: "apk-${{ github.ref }}", cancel-in-progress: false }
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -70,6 +73,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: roblox-creator-apk, path: android/app/build/outputs/apk/*/*.apk }
   kotlin:
+    concurrency: { group: "kotlin-${{ github.ref }}", cancel-in-progress: true }
     # The app's own code, without the native library: quick.
     runs-on: ubuntu-24.04
     steps:
@@ -83,6 +87,7 @@ jobs:
         run: bash tools/ci-report.sh kotlin out.txt
         env: { GH_TOKEN: "${{ github.token }}" }
   emulator:
+    concurrency: { group: "emulator-${{ github.ref }}", cancel-in-progress: false }
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 75

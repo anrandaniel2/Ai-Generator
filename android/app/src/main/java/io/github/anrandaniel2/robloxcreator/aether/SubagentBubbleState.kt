@@ -13,8 +13,7 @@ internal data class SubagentBubbleLifecycle(
 ) {
     fun update(runs: List<SubagentRun>, now: Long): SubagentBubbleLifecycle {
         val running = runs.filter { it.status.active }
-        val turns = running.map { it.turnId }.toSet()
-        val ids = (tracked + runs.filter { it.status.active || it.turnId in turns }.map { it.id })
+        val ids = (tracked + runs.filter { it.status.active }.map { it.id })
             .intersect(runs.map { it.id }.toSet())
         val current = running.map { it.id }.toSet()
         return SubagentBubbleLifecycle(ids, current, when {
