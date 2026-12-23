@@ -41,11 +41,11 @@ adb shell input swipe $((w * 7 / 10)) $((h / 2)) $((w * 4 / 10)) $((h / 2)) 600;
 tap "Explorer" 3; shot live-explorer; tap "Leo" 5; shot live-chosen
 tap "Properties" 3; shot live-properties
 tap "Toolbox" 3; shot live-toolbox; tap "Effects" 4; shot live-effects
-tap "Explosion" 1; gone "Loading Explosion" 20; sleep 1; for i in 1 2 3; do shot vfx-preview; done; alive vfx-preview
+tap "Search fire" 2; adb shell input text explosion; sleep 1; adb shell input keyevent 4; sleep 2; shot live-search; tap "Explosion" 1; gone "Loading Explosion" 20; sleep 1; for i in 1 2 3; do shot vfx-preview; done; alive vfx-preview
 tap "Import and place" 6; gone "Importing" 20; sleep 4; shot vfx-placed; alive vfx-placed
 tap "Textures" 12; shot live-textures; alive textures
 tap "Part" 2; tap "Block" 5; shot live-part; tap "Properties" 3; shot live-part-properties
-tap "Textures" 6 || { tap "Toolbox" 2; tap "Textures" 6; }; tap "Put on Part" 15; shot live-textured
+tap "Textures" 6 || { tap "Toolbox" 2; tap "Textures" 6; }; tap "Put on Part" 15; shot live-textured; tap "Undo" 3
 tap "Model" 2; shot live-model; tap "Scene" 2; shot live-scene; tap "Hour" 2; shot live-hour; adb shell input keyevent 4; sleep 1
 tap "View" 2; shot live-view; tap "Output" 2; shot live-output; tap "Home" 1; alive live-edit
 tap "Film" 5; shot film; alive film

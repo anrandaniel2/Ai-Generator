@@ -153,7 +153,7 @@ private fun Stage(e: Editor) {
         Line("Place") { Drop(e.live.text("set"), "Place", places(e.s), Modifier.weight(1f)) { e.stage("environment" to it) } }
     }
     Section("Lighting") {
-        Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { Hour(e) }
+        Hour(e)
         Line("Mood") { Drop(stage.text("mood"), "Mood", e.s.choices.optJSONArray("moods").strings().map { it to it }, Modifier.weight(1f)) { e.stage("mood" to it) } }
     }
     Events(e, "Shots", "cameras", Icons.Outlined.Videocam)
@@ -278,7 +278,7 @@ private fun Glide(name: String, value: Float, range: ClosedFloatingPointRange<Fl
     LaunchedEffect(value) { held = null }
     Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 12.dp, end = 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         Text(name, Modifier.width(78.dp), color = Rs.dim, fontSize = 12.5.sp, maxLines = 1)
-        Slider((held ?: value).coerceIn(range), { held = it }, Modifier.weight(1f).semantics { contentDescription = name }, onValueChangeFinished = { held?.let { onChange((it * 100).roundToInt() / 100f) } }, valueRange = range)
+        Slim(held ?: value, range, name, Modifier.weight(1f), onDone = { held?.let { onChange((it * 100).roundToInt() / 100f) } }) { held = it }
         Text(show(held ?: value), Modifier.width(36.dp), fontSize = 12.sp, maxLines = 1)
     }
 }

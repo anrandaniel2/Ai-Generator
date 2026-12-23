@@ -38,7 +38,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -411,8 +410,6 @@ private fun Ribbon(e: Editor, tab: Int, low: Boolean) {
             0 -> {
                 Tools.forEach { (v, name, icon) -> key(icon, name, on = e.live.text("tool") == v) { e.set("tool" to v) } }
                 Gap()
-                Snap(e, low)
-                Gap()
                 Menu(e, Icons.Outlined.ViewInAr, "Part", low, true, Rs.part) { close ->
                     Shapes.forEach { (v, name, icon) -> ExpressiveDropdownMenuItem({ Text(name) }, { close(); e.insert("part:$v") }, leadingIcon = { Icon(icon, null, tint = Rs.part) }) }
                 }
@@ -420,6 +417,8 @@ private fun Ribbon(e: Editor, tab: Int, low: Boolean) {
                 key(Icons.Outlined.Park, "Scenery", Rs.nature) { e.find(Shelf.Scenery) }
                 key(Icons.Outlined.AutoAwesome, "Effects", Rs.effect) { e.find(Shelf.Effects) }
                 People(e, low)
+                Gap()
+                Snap(e, low)
                 Gap()
                 changes()
                 key(Icons.Outlined.ContentCopy, "Duplicate", can = t != null && !id.startsWith("character")) { e.edit("duplicate" to true) }
@@ -444,7 +443,7 @@ private fun Ribbon(e: Editor, tab: Int, low: Boolean) {
                 Menu(e, Icons.Outlined.Landscape, "Place", low, here, Rs.nature) { close ->
                     places(s).forEach { (v, name) -> ExpressiveDropdownMenuItem({ Text(name) }, { close(); e.stage("environment" to v) }, trailingIcon = if (v == e.live.text("set")) ({ Icon(Icons.Outlined.Check, null) }) else null) }
                 }
-                Menu(e, Icons.Outlined.WbTwilight, "Hour", low, here, Rs.light) { Box(Modifier.padding(14.dp).width(236.dp)) { Hour(e) } }
+                Menu(e, Icons.Outlined.WbTwilight, "Hour", low, here, Rs.light) { Box(Modifier.width(280.dp)) { Hour(e) } }
                 Menu(e, Icons.Outlined.Mood, "Mood", low, here) { close ->
                     s.choices.optJSONArray("moods").strings().forEach { m -> ExpressiveDropdownMenuItem({ Text(m) }, { close(); e.stage("mood" to m) }, trailingIcon = if (m == stage?.text("mood")) ({ Icon(Icons.Outlined.Check, null) }) else null) }
                 }
@@ -483,13 +482,14 @@ internal val Shapes = listOf(
 @Composable
 private fun Key(icon: ImageVector, name: String, ink: Color, on: Boolean, can: Boolean, low: Boolean, onClick: () -> Unit) {
     val fill by animateColorAsState(if (on) Rs.tab else Color.Transparent, label = "key")
+    val k = if (can) 1f else 0.35f
     Column(
-        Modifier.clip(RoundedCornerShape(6.dp)).background(fill).clickable(can, onClick = onClick).alpha(if (can) 1f else 0.35f).widthIn(min = if (low) 42.dp else 54.dp).height(if (low) 40.dp else 54.dp).padding(horizontal = 6.dp)
+        Modifier.clip(RoundedCornerShape(6.dp)).background(fill).clickable(can, onClick = onClick).widthIn(min = if (low) 42.dp else 54.dp).height(if (low) 40.dp else 54.dp).padding(horizontal = 6.dp)
             .semantics { stateDescription = if (on) "on" else "off"; if (low) contentDescription = name },
         Arrangement.spacedBy(3.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
-        Icon(icon, null, Modifier.size(21.dp), tint = if (on && ink == Rs.text) Rs.pick else ink)
-        if (!low) Text(name, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
+        Icon(icon, null, Modifier.size(21.dp), tint = (if (on && ink == Rs.text) Rs.pick else ink).copy(alpha = k))
+        if (!low) Text(name, color = Rs.text.copy(alpha = k), fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
     }
 }
 
@@ -527,9 +527,9 @@ private fun Snap(e: Editor, low: Boolean) {
     fun step(icon: ImageVector, what: String, unit: String, now: Float, steps: List<Float>, key: String) {
         var open by remember { mutableStateOf(false) }
         Box {
-            Row(Modifier.clip(RoundedCornerShape(4.dp)).clickable { open = true }.background(Rs.alt).height(if (low) 18.dp else 24.dp).width(82.dp).padding(horizontal = 6.dp).alpha(if (on) 1f else 0.5f), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+            Row(Modifier.clip(RoundedCornerShape(4.dp)).clickable { open = true }.background(Rs.alt).height(if (low) 18.dp else 24.dp).width(82.dp).padding(horizontal = 6.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
                 Icon(icon, what, Modifier.size(12.dp), tint = Rs.dim)
-                Text("${plain(now)}$unit", fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
+                Text("${plain(now)}$unit", color = if (on) Rs.text else Rs.dim, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
             }
             ExpressiveDropdownMenu(open, { open = false }) {
                 steps.forEach { v -> ExpressiveDropdownMenuItem({ Text("${plain(v)}$unit") }, { open = false; e.set(key to v.toDouble(), "snap" to true) }) }
@@ -634,7 +634,24 @@ private fun Trying(e: Editor) {
 
 @Composable
 internal fun Slab(text: String, fill: Color, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(6.dp)).background(fill).clickable(enabled, onClick = onClick).alpha(if (enabled) 1f else 0.5f).height(36.dp).padding(horizontal = 14.dp), Alignment.Center) { Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
+    val k = if (enabled) 1f else 0.5f
+    Box(modifier.height(36.dp).background(fill.copy(alpha = k), RoundedCornerShape(6.dp)).clip(RoundedCornerShape(6.dp)).clickable(enabled, onClick = onClick).padding(horizontal = 14.dp), Alignment.Center) { Text(text, color = Rs.text.copy(alpha = k), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
+}
+
+/** A thin slider with a round knob. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Slim(value: Float, range: ClosedFloatingPointRange<Float>, what: String, modifier: Modifier = Modifier, enabled: Boolean = true, onDone: (() -> Unit)? = null, onChange: (Float) -> Unit) {
+    val part = ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+    Slider(
+        value.coerceIn(range), onChange, modifier.semantics { contentDescription = what }, enabled = enabled, valueRange = range, onValueChangeFinished = onDone,
+        thumb = { Box(Modifier.size(16.dp).background(if (enabled) Rs.text else Rs.dim, CircleShape)) },
+        track = {
+            Box(Modifier.fillMaxWidth().height(4.dp).background(Rs.tab, CircleShape)) {
+                Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(if (enabled) Rs.pick else Rs.dim, CircleShape))
+            }
+        },
+    )
 }
 
 /** The shorter side stays near 720, so a tablet's picture isn't more work than a phone's. */
@@ -783,7 +800,7 @@ private fun Clock(e: Editor) {
     val length = e.live.number("length").coerceAtLeast(0.1f)
     Row(Modifier.fillMaxWidth().height(36.dp).background(Rs.panel).padding(horizontal = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Text(secs(e.live.number("time")), Modifier.widthIn(min = 38.dp), fontSize = 11.5.sp)
-        Slider(e.live.number("time").coerceIn(0f, length), { e.to.tell("live.seek", obj("time" to it)) }, Modifier.weight(1f).semantics { contentDescription = "The moment of the scene" }, enabled = e.trying == null, valueRange = 0f..length)
+        Slim(e.live.number("time"), 0f..length, "The moment of the scene", Modifier.weight(1f), e.trying == null) { e.to.tell("live.seek", obj("time" to it)) }
         Text(secs(length), color = Rs.dim, fontSize = 11.5.sp)
     }
 }
