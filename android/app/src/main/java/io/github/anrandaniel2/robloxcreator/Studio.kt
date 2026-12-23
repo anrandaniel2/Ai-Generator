@@ -176,7 +176,11 @@ class Studio(app: Application) : AndroidViewModel(app) {
                 // Scenes appear as the director writes them, and changes made
                 // by hand in the live view come back from there.
                 val edited = news("edits", "${s.optInt("undo")} ${s.optInt("redo")}") && page == Page.Live
-                if (project != null && (edited || directing && lines.isNotEmpty() || wasDirecting && !directing)) runCatching { take(api("project") as JSONObject) }
+                if (project != null && (edited || directing && lines.isNotEmpty() || wasDirecting && !directing)) {
+                    val title = project?.text("title")
+                    runCatching { take(api("project") as JSONObject) }
+                    if (project?.text("title") != title) runCatching { refreshProjects() }
+                }
                 if (wasDirecting && !directing) runCatching { refreshProjects() }
                 wasDirecting = directing
                 signInCode()

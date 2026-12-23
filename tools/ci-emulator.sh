@@ -94,14 +94,14 @@ direct() {
 }
 direct black FOREST
 for i in 1 2 3; do shot directing; sleep 4; done
-tap "Rustudio" 1; for i in 1 2 3 4; do shot directing-live; sleep 5; done
-tap "Story" 1; for i in 1 2 3; do shot directing-helpers; sleep 3; done
+tap "Rustudio" 1; for i in 1 2 3 4 5; do shot directing-live; sleep 4; done
+tap "Story" 1; for i in 1 2 3 4 5 6; do shot directing-helpers; [ -n "$(where "Allow")" ] && break; done; shot approval
 tap "Allow" 2; for i in 1 2 3 4; do shot directing-end; sleep 6; done; alive directing
 tap "one" 4; shot models; adb shell input keyevent 4; sleep 2
 
 adb shell wm size 2560x1600; adb shell wm density 280; sleep 6
 direct light OCEAN
-tap "Rustudio" 1; for i in $(seq 9); do shot tablet-directing; sleep 5; done
+tap "Rustudio" 1; for i in $(seq 9); do shot tablet-directing; sleep 5; done; shot tablet-approval
 tap "Allow" 3; for i in 1 2 3; do shot tablet-end; sleep 7; done; alive tablet-directing
 tap "Film" 12; shot tablet-upright; alive upright
 adb shell wm size reset; adb shell wm density reset; sleep 5
@@ -113,4 +113,4 @@ adb shell am force-stop $app; sleep 1; adb shell am start -W -n $app/.MainActivi
 at=$(where "Open the sidebar"); (sleep 2; adb shell input tap $at; sleep 3; adb shell input keyevent 4) &
 adb shell screenrecord --time-limit 8 /sdcard/m.mp4; adb exec-out cat /sdcard/m.mp4 > emu/moving.mp4
 echo "--- log"
-adb logcat -d | grep -iE "robloxcreator|rustudio|reel|wgpu|panick|FATAL|AndroidRuntime|DEBUG  *:" | grep -v "legacy textures" | tail -90 | cut -c1-260
+adb logcat -d | grep -iE "rustudio|reel|panick|FATAL|AndroidRuntime|DEBUG  *:" | grep -vE "legacy textures|WindowManager|ImeTracker|ziparchive|Downlevel" | tail -40 | cut -c1-260

@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -92,6 +93,8 @@ fun Sidebar(s: Studio, wide: Boolean, opened: Boolean, onClose: () -> Unit) {
     }
     Surface(Modifier.fillMaxSize(), color = if (wide) scheme.surfaceContainerLowest else scheme.surface) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))) {
+            // An opening drawer gives its first item the focus; without this that is the search, and the keyboard comes up.
+            if (!wide) Box(Modifier.size(1.dp).focusable())
             var replay by remember { mutableIntStateOf(0) }
             Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 18.dp, end = 8.dp, top = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Row(
@@ -186,7 +189,7 @@ private fun FilmRow(
                 else if (working) SpinningCookie(color, size = 11.dp)
                 val n = p.optInt("scenes")
                 Text(
-                    if (asking) "Needs you" else if (working) "Directing" else if (n == 0) "No scenes yet" else "$n ${if (n == 1) "scene" else "scenes"} · ${clock(p.number("seconds"))}",
+                    if (asking) "Needs you" else if (working) "Directing" else if (n == 0) "No scenes yet" else "$n ${if (n == 1) "scene" else "scenes"} · ${clock(p.number("seconds")).substringBefore('.')}",
                     style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1,
                 )
             }

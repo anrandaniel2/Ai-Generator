@@ -57,11 +57,13 @@ import io.github.anrandaniel2.robloxcreator.aether.FilledTonalButton
 import io.github.anrandaniel2.robloxcreator.aether.FloatingSubagentDock
 import io.github.anrandaniel2.robloxcreator.aether.FloatingTaskDock
 import io.github.anrandaniel2.robloxcreator.aether.InlineActivityRow
+import io.github.anrandaniel2.robloxcreator.aether.LocalWorkspacePaneActive
 import io.github.anrandaniel2.robloxcreator.aether.MorphingStatusBadge
 import io.github.anrandaniel2.robloxcreator.aether.SpinningCookie
 import io.github.anrandaniel2.robloxcreator.aether.SubagentRun
 import io.github.anrandaniel2.robloxcreator.aether.SubagentStatus
 import io.github.anrandaniel2.robloxcreator.aether.TextButton
+import io.github.anrandaniel2.robloxcreator.aether.TodoItem
 import io.github.anrandaniel2.robloxcreator.aether.WorkState
 import io.github.anrandaniel2.robloxcreator.aether.expressiveEffectsSpec
 import io.github.anrandaniel2.robloxcreator.aether.expressiveSpatialSpec
@@ -169,10 +171,14 @@ fun Story(s: Studio) {
                     }
                 }
             }
+            // Both float above the composer, where they can be dragged about,
+            // and only while the conversation is on screen.
+            if (LocalWorkspacePaneActive.current) {
+                FloatingSubagentDock(s.openId, s.helpers, { about = it }, { s.stopHelper(it) }, s.draft)
+                FloatingTaskDock(s.openId, if (s.directing || s.plan.all { it.status == TodoItem.Status.COMPLETED }) s.plan else emptyList())
+            }
             Composer(s, Modifier.widthIn(max = 760.dp))
         }
-        FloatingSubagentDock(s.openId, s.helpers, { about = it }, { s.stopHelper(it) }, s.draft)
-        FloatingTaskDock(s.openId, s.plan)
     }
     s.helpers.firstOrNull { it.id == about }?.let { h -> HelperSheet(h) { about = null } }
 }

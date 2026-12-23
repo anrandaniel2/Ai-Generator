@@ -23,6 +23,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -118,14 +119,15 @@ fun LiveView(s: Studio, wide: Boolean) {
     }
     val live = s.live ?: JSONObject()
     val chosen = live.optJSONObject("selected")
-    var listing by remember { mutableStateOf(false) }
     var things by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     LaunchedEffect(live.optInt("revision"), live.text("scene"), s.live != null) {
         if (s.live != null) things = runCatching { (api("live.list") as JSONArray).objects() }.getOrDefault(emptyList())
     }
     val film = live.optBoolean("film")
     BoxWithConstraints(Modifier.fillMaxSize().padding(if (wide) 8.dp else 0.dp).navigationBarsPadding().clip(RoundedCornerShape(if (wide) 20.dp else 0.dp)).background(Color.Black)) {
-        val side = wide && maxWidth > 620.dp
+        val side = wide && maxWidth > 480.dp
+        val roomy = maxWidth > 760.dp
+        var listing by remember(roomy) { mutableStateOf(roomy) }
         // The picture is drawn anew for a new size once the size has settled.
         val shape = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
         var size by remember { mutableStateOf(pictureSize(shape)) }
@@ -146,7 +148,7 @@ fun LiveView(s: Studio, wide: Boolean) {
                 }
                 Doing(s, live)
             }
-            if (!side) Round(Icons.Outlined.ViewList, "What is in the scene", listing) { listing = !listing }
+            Round(Icons.Outlined.ViewList, "What is in the scene", listing) { listing = !listing }
             Round(Icons.Outlined.GridOn, if (live.optBoolean("snap")) "Move freely" else "Move in steps", live.optBoolean("snap")) { fingers.tell("live.set", obj("snap" to !live.optBoolean("snap"))) }
         }
 
@@ -154,7 +156,7 @@ fun LiveView(s: Studio, wide: Boolean) {
             var last by remember { mutableStateOf<JSONObject?>(null) }
             if (chosen != null) last = chosen
             AnimatedVisibility(
-                chosen != null && !listing, m,
+                chosen != null && (side || !listing), m,
                 enter = slideInVertically(expressiveSpatialSpec()) { it / 2 } + fadeIn(), exit = slideOutVertically { it / 2 } + fadeOut(),
             ) { last?.let { Chosen(s, it, live) } }
         }
@@ -163,7 +165,9 @@ fun LiveView(s: Studio, wide: Boolean) {
                 if (!film && live.text("scene").isNotEmpty()) Stick(fingers)
                 Spacer(Modifier.weight(1f))
                 if (side) Column(Modifier.width(300.dp), Arrangement.spacedBy(8.dp)) {
-                    if (chosen == null) Things(s, things, chosen, fingers, Modifier.heightIn(max = 320.dp))
+                    AnimatedVisibility(listing && (roomy || chosen == null), enter = fadeIn() + expandVertically(expressiveSpatialSpec()), exit = fadeOut() + shrinkVertically()) {
+                        Things(s, things, chosen, fingers, Modifier.heightIn(max = 260.dp))
+                    }
                     panel(Modifier)
                 }
             }
@@ -385,7 +389,10 @@ private fun Things(s: Studio, things: List<JSONObject>, chosen: JSONObject?, to:
         Column(Modifier.padding(10.dp), Arrangement.spacedBy(8.dp)) {
             Search(find, { find = it }, "Find in this scene")
             val found = things.filter { find.isBlank() || it.text("name").contains(find.trim(), true) }
-            LazyColumn(Modifier.weight(1f, false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val list = rememberLazyListState()
+            // Who joins goes to the top, and is seen.
+            LaunchedEffect(things.size) { if (!list.isScrollInProgress) list.scrollToItem(0) }
+            LazyColumn(Modifier.weight(1f, false), list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(found.size, key = { found[it].text("id") }) { i ->
                     val t = found[i]
                     ExpressiveListRow(
