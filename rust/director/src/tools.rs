@@ -18,10 +18,12 @@ use crate::{
     net::{Assets, Http},
     phone::{self, Phone, Risk},
     pose::{self, Moves},
-    maps, roblox, sets, textures, tunes, validate, vfx, view,
+    light, maps, roblox, sets, textures, tunes, validate, vfx, view,
     voice::{self, Voices},
     web::{Browser, Search},
 };
+
+mod craft;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,14 +181,20 @@ fn clip_props() -> Value {
 fn shot_props() -> Value {
     json!({
         "start": seconds("Seconds into the scene"), "duration": seconds("Length"),
-        "kind": { "type": "string", "enum": ["static", "push_in", "pull_out", "pan", "orbit", "follow", "crane_up", "crane_down", "track", "over_shoulder"] },
-        "subject": { "type": "string", "description": "A character id or a mark" },
+        "kind": { "type": "string", "enum": ["static", "push_in", "pull_out", "pan", "orbit", "follow", "crane_up", "crane_down", "track", "over_shoulder", "path"], "description": "path goes through the stops of 'path'" },
+        "subject": { "type": "string", "description": "A character, a mark, an object or a model; the camera follows what moves" },
         "subject2": { "type": "string", "description": "Second person: a two-shot, the end of a pan, or whose shoulder to look over" },
         "size": { "type": "string", "enum": ["extreme_close", "close", "medium", "full", "wide", "establishing"] },
         "angle": { "type": "number", "description": "Degrees around the subject from straight in front; 180 is behind" },
         "height": { "type": "number", "description": "Studs above eye level" },
         "distance": { "type": "number", "minimum": 0, "maximum": 400, "description": "Studs from the subject instead of size, for something large" },
-        "fov": { "type": "number", "minimum": 15, "maximum": 100 }, "handheld": { "type": "boolean" }
+        "fov": { "type": "number", "minimum": 5, "maximum": 110, "description": "The lens: 20 is a telephoto, 50 usual, 90 wide" }, "handheld": { "type": "boolean" },
+        "zoom": { "type": "number", "minimum": 5, "maximum": 110, "description": "The fov it has zoomed to by its end" },
+        "roll": { "type": "number", "minimum": -180, "maximum": 180, "description": "Degrees the picture leans" },
+        "path": list(&["time", "at"], json!({
+            "time": seconds("Seconds into the shot"), "at": xyz("Where the camera is, in studs"), "look": xyz("The point it looks at; the subject without it"),
+            "fov": { "type": "number", "minimum": 5, "maximum": 110 }, "roll": { "type": "number" }
+        }))
     })
 }
 fn line_props() -> Value {
@@ -371,7 +379,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool { name: "find_animations_online", group: Group::Network, about: "Search Roblox itself when the library has nothing fitting; adds what it finds to the library.", schema: || object(&["query"], json!({ "query": { "type": "string", "description": "Keyword or animation id" } })) },
     Tool { name: "search_assets", group: Group::Network, about: "Search free Roblox models to dress a set with. Some need a sign-in to import.", schema: || object(&["query"], json!({ "query": { "type": "string" } })) },
-    Tool { name: "import_model", group: Group::Network, about: "Bring a Roblox model into the project by asset id; place it with edit_place.", schema: || object(&["asset_id", "id"], json!({ "asset_id": { "type": "integer" }, "id": { "type": "string", "description": "A short name to refer to it by" } })) },
+    Tool { name: "import_model", group: Group::Network, about: "Bring a Roblox model into the project by asset id; edit_place puts it in a scene, at any size, or into somebody's hand.", schema: || object(&["asset_id", "id"], json!({ "asset_id": { "type": "integer" }, "id": { "type": "string", "description": "A short name to refer to it by" } })) },
     Tool { name: "set_title", group: Group::Edit, about: "Name the film.", schema: || object(&["title"], json!({ "title": { "type": "string" } })) },
     Tool {
         name: "set_format",
@@ -386,16 +394,40 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "create_character",
         group: Group::Edit,
-        about: "Add or replace a character: either a real user's avatar (user_id), or an outfit from list_wardrobe ids.",
+        about: "Add or replace a character: either a real user's avatar (user_id), or an outfit from list_wardrobe ids. dress_character and shape_character then change anything about them; what they changed stays.",
         schema: || object(&["id", "name"], json!({
             "id": { "type": "string", "description": "Short lower-case id" }, "name": { "type": "string" },
             "rig": { "type": "string", "enum": ["R15", "R6"], "description": "R15 has far more animations" },
             "user_id": { "type": "integer" }, "shirt": { "type": "integer" }, "pants": { "type": "integer" }, "face": { "type": "integer" },
             "hair": { "type": "integer" }, "hat": { "type": "integer" },
             "skin": { "type": "array", "items": { "type": "integer" }, "minItems": 3, "maxItems": 3, "description": "RGB" },
-            "scale": { "type": "number", "minimum": 0.6, "maximum": 1.3, "description": "1 is a teenager or adult, 0.85 a child" },
+            "scale": { "type": "number", "minimum": 0.2, "maximum": 5, "description": "1 is a teenager or adult, 0.85 a child, 3 a giant" },
             "voice": voice_name(), "pitch": pitch()
         })),
+    },
+    Tool {
+        name: "search_catalog",
+        group: Group::Network,
+        about: "Search Roblox's whole avatar catalogue, free and paid: capes, wings, hats, hair, faces, shirts, 3D jackets and dresses, shoes, heads, whole bodies. Returns ids for dress_character. Nothing is bought.",
+        schema: craft::catalog_schema,
+    },
+    Tool {
+        name: "dress_character",
+        group: Group::Edit,
+        about: "Put catalogue items, bundles and things of your own making (capes, armour, wings, crowns, swords) on a character, or take things off, in every scene. What isn't mentioned stays.",
+        schema: craft::dress_schema,
+    },
+    Tool {
+        name: "shape_character",
+        group: Group::Edit,
+        about: "Change a character's body: size, proportions, the shape of any limb, colours and materials by limb, transparency, glow, and how they stand, walk, run and sit. What isn't mentioned stays.",
+        schema: craft::shape_schema,
+    },
+    Tool {
+        name: "preview_character",
+        group: Group::Preview,
+        about: "See a character from all sides and their face, on one picture; with 'try', wearing or being something you haven't decided on yet.",
+        schema: craft::try_on_schema,
     },
     Tool {
         name: "write_scene",
@@ -414,6 +446,7 @@ pub const TOOLS: &[Tool] = &[
             "dialogue": list(&["start", "duration", "text"], line_props()),
             "sounds": list(&["sound", "start"], cue_props()),
             "effects": list(&["kind", "start"], effect_props()),
+            "light": craft::scene_light(),
             "transition": object(&[], json!({ "enter": { "type": "string", "enum": compile::TRANSITIONS }, "exit": { "type": "string", "enum": compile::TRANSITIONS }, "seconds": { "type": "number" } }))
         })),
     },
@@ -428,29 +461,56 @@ pub const TOOLS: &[Tool] = &[
         name: "remove_event",
         group: Group::Edit,
         about: "Remove one entry of a scene by its list and index (as inspect_scene shows them), or a whole scene with list 'scene'.",
-        schema: || in_scene(&["list"], json!({ "list": { "type": "string", "enum": ["cast", "moves", "animations", "cameras", "dialogue", "sounds", "effects", "props", "objects", "scene"] }, "index": { "type": "integer", "minimum": 0 } })),
+        schema: || in_scene(&["list"], json!({ "list": { "type": "string", "enum": ["cast", "moves", "animations", "cameras", "dialogue", "sounds", "effects", "props", "objects", "tracks", "scene"] }, "index": { "type": "integer", "minimum": 0 } })),
     },
-    Tool { name: "edit_place", group: Group::Edit, about: "Put an imported model on a scene's set.", schema: || in_scene(&["model", "at"], json!({ "model": { "type": "string" }, "at": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "[x, y, z] in studs" }, "yaw": { "type": "number" } })) },
+    Tool { name: "edit_place", group: Group::Edit, about: "Put an imported model into a scene, at any size, or give it to a character. edit_object changes it later.", schema: || in_scene(&["model"], craft::with(json!({ "model": { "type": "string" }, "id": { "type": "string", "description": "Its own name in the scene, for several of one model" }, "anchored": { "type": "boolean", "description": "false lets it fall" } }), craft::standing())) },
     Tool {
         name: "build_object",
         group: Group::Edit,
-        about: "Build something the set doesn't have out of parts (a cake, a car, a throne), or replace one with the same id.",
-        schema: || in_scene(&["id", "at", "parts"], json!({
+        about: "Add an object to a scene: something ready-made, or built out of your own parts (a cake, a car, a throne). It can stand anywhere at any size, or be held or worn by a character. Replaces one with the same id.",
+        schema: || in_scene(&["id"], craft::with(json!({
             "id": { "type": "string", "description": "Short id: letters, digits and _" }, "name": { "type": "string" },
-            "at": xyz("Where its origin stands, [x, y, z] in studs; y 0 is the floor"),
-            "yaw": { "type": "number" }, "scale": { "type": "number" },
+            "ready": { "type": "string", "enum": craft::ready_kinds(), "description": "A ready-made one instead of 'parts'" }, "color": color(),
             "solid": { "type": "boolean", "description": "People walk around it (the default)" },
+            "sway": { "type": "number", "minimum": 0, "maximum": 3, "description": "Worn: how much it swings, as cloth does" },
             "parts": list(&["at", "size"], brick_props())
-        })),
+        }), craft::standing())),
     },
     Tool {
         name: "edit_object",
         group: Group::Edit,
-        about: "Move, turn, resize, rename or remove an object built in a scene, without building it again.",
-        schema: || in_scene(&["id"], json!({
-            "id": { "type": "string" }, "at": xyz("Its new place"), "yaw": { "type": "number" }, "scale": { "type": "number" },
-            "color": color(), "material": material(), "name": { "type": "string" }, "remove": { "type": "boolean" }
-        })),
+        about: "Move, turn, scale, stretch, recolour, rename or remove an object or model in a scene, give it to somebody, or change single parts of it.",
+        schema: || in_scene(&["id"], craft::with(json!({
+            "id": { "type": "string" }, "color": color(), "material": material(), "name": { "type": "string" }, "remove": { "type": "boolean" },
+            "solid": { "type": "boolean" }, "anchored": { "type": "boolean" }, "sway": { "type": "number" },
+            "parts": list(&["at", "size"], brick_props()),
+            "change_parts": list(&["index"], craft::with(brick_props(), json!({ "index": { "type": "integer", "minimum": 0 }, "remove": { "type": "boolean" } })))
+        }), craft::standing())),
+    },
+    Tool {
+        name: "preview_object",
+        group: Group::Preview,
+        about: "See an object or model from four sides next to a character: one in a scene, one in the project, a ready-made one, or one from search_assets before it is imported.",
+        schema: craft::object_preview_schema,
+    },
+    Tool {
+        name: "animate",
+        group: Group::Edit,
+        about: "Move, turn, grow, shrink, recolour, fade or light up anything over time with keyframes: an object, one part of it, a model, a part of the set, a character as a whole, or the light and sky. Replaces the track the same id had. For what a body does, use create_animation.",
+        schema: craft::animate_schema,
+    },
+    Tool {
+        name: "set_light",
+        group: Group::Edit,
+        about: "Control a scene's light and sky: sun, shadows, fog, clouds, stars, colours, bloom, sun rays, depth of field, contrast. What isn't mentioned stays; animate with the id 'light' changes it over time.",
+        schema: craft::light_schema,
+    },
+    Tool { name: "search_skies", group: Group::Network, about: "Search hundreds of photographed skies from Poly Haven (free, CC0): sunsets, storm clouds, starry nights, clear days.", schema: || object(&["query"], json!({ "query": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 30 } })) },
+    Tool {
+        name: "import_sky",
+        group: Group::Network,
+        about: "Download a sky into the project, and hang it over a scene.",
+        schema: || object(&["sky"], json!({ "sky": { "type": "string", "description": "From search_skies" }, "scene": { "type": "string" } })),
     },
     Tool { name: "inspect_set", group: Group::Read, about: "The parts a set or map is made of, by key, with place, size and colour.", schema: || object(&["environment"], json!({ "environment": { "type": "string" } })) },
     Tool {
@@ -594,7 +654,7 @@ pub fn brief(e: &AnimationEntry) -> Value {
 
 /// Copies the metadata of every animation used into the project.
 pub fn adopt_animations(project: &mut Project, library: &Library) {
-    let ids: Vec<u64> = project.scenes.iter().flat_map(|s| s.animations.iter().map(|a| a.animation_id)).collect();
+    let ids: Vec<u64> = project.scenes.iter().flat_map(|s| s.animations.iter().map(|a| a.animation_id)).chain(project.characters.iter().flat_map(|c| c.look.moves.values().copied())).collect();
     for id in ids {
         if project.animation(id).is_none() {
             project.animations.extend(library.get(id).cloned());
@@ -651,7 +711,7 @@ impl Studio {
     /// The tools that are allowed and that can work here.
     pub fn offered(&self) -> impl Iterator<Item = &'static Tool> + '_ {
         offered(&self.permissions).filter(|t| match t.name {
-            "capture_preview" | "preview_animation" | "preview_map" | "preview_vfx" | "run_luau" => self.engine.is_some(),
+            "capture_preview" | "preview_animation" | "preview_map" | "preview_vfx" | "preview_character" | "preview_object" | "run_luau" => self.engine.is_some(),
             "list_voices" | "cast_voice" | "record_voices" => self.voices.is_some(),
             "shell" => self.phone.is_some(),
             _ => true,
@@ -873,7 +933,8 @@ impl Studio {
                     "characters": self.project.characters,
                     "models": self.project.models,
                     "maps": self.project.maps.iter().map(|m| json!({ "id": m.id, "name": m.name, "size": m.size })).collect::<Vec<_>>(),
-                    "textures": self.project.textures.iter().map(|t| json!({ "material": format!("texture:{}", t.id), "name": t.name, "studs": t.studs })).collect::<Vec<_>>(),
+                    "skies": light::skies(&self.project).map(|t| json!({ "sky": t.id, "name": t.name })).collect::<Vec<_>>(),
+                    "textures": self.project.textures.iter().filter(|t| !textures::is_sky(t)).map(|t| json!({ "material": format!("texture:{}", t.id), "name": t.name, "studs": t.studs })).collect::<Vec<_>>(),
                     "vfx": self.project.vfx.iter().map(|v| json!({ "id": v.id, "name": v.name, "once": v.burst, "seconds": tenth(v.seconds) })).collect::<Vec<_>>(),
                     "scenes": self.project.scenes.iter().map(|s| json!({ "id": s.id, "title": s.title, "environment": s.environment, "duration": s.duration, "cast": s.cast.iter().map(|c| &c.character).collect::<Vec<_>>() })).collect::<Vec<_>>()
                 })
@@ -945,6 +1006,7 @@ impl Studio {
                     None => Avatar::Outfit { shirt: one("shirt"), pants: one("pants"), face: one("face"), hair: some("hair"), hats: some("hat"), skin: if args["skin"].is_null() { [234, 184, 146] } else { parse(&args["skin"])? } },
                 };
                 let old = self.project.character(&id).map(|c| (c.voice.clone(), c.pitch)).unwrap_or((String::new(), 1.0));
+                let look = self.project.character(&id).map(|c| c.look.clone()).unwrap_or_default();
                 let c = Character {
                     voice: match args["voice"].as_str() {
                         Some(v) => self.voice(v)?,
@@ -955,7 +1017,8 @@ impl Studio {
                     name: string(args, "name")?.into(),
                     rig: if args["rig"].is_null() { Rig::R15 } else { parse(&args["rig"])? },
                     avatar,
-                    scale: args["scale"].as_f64().unwrap_or(1.0).clamp(0.6, 1.3) as f32,
+                    scale: args["scale"].as_f64().unwrap_or(1.0).clamp(0.2, 5.0) as f32,
+                    look,
                 };
                 match self.project.characters.iter_mut().find(|o| o.id == id) {
                     Some(o) => *o = c,
@@ -963,6 +1026,18 @@ impl Studio {
                 }
                 json!({ "ok": true, "character": id }).into()
             }
+            "search_catalog" => self.search_catalog(args)?,
+            "dress_character" | "shape_character" => self.dress(args)?,
+            "preview_character" => self.try_character(args)?,
+            "preview_object" => self.try_object(args)?,
+            "animate" => self.animate(args)?,
+            "set_light" => self.set_light(args)?,
+            "search_skies" => {
+                let mut found = textures::search_skies(&*self.http, string(args, "query")?, args["limit"].as_u64().unwrap_or(10).clamp(1, 30) as usize)?;
+                found.iter_mut().for_each(|f| drop(f.as_object_mut().unwrap().remove("picture")));
+                if found.is_empty() { json!({ "results": [], "hint": "Try sunset, overcast, night, clouds or clear" }).into() } else { json!({ "results": found }).into() }
+            }
+            "import_sky" => self.bring_sky(args)?,
             "write_scene" => {
                 let mut s: Scene = parse(args)?;
                 let id = s.id.clone();
@@ -972,7 +1047,10 @@ impl Studio {
                 match self.project.scenes.iter_mut().find(|o| o.id == id) {
                     Some(o) => {
                         // What stands in it was built with other tools.
-                        (s.objects, s.props) = (std::mem::take(&mut o.objects), std::mem::take(&mut o.props));
+                        (s.objects, s.props, s.tracks) = (std::mem::take(&mut o.objects), std::mem::take(&mut o.props), std::mem::take(&mut o.tracks));
+                        if args["light"].is_null() {
+                            s.light = std::mem::take(&mut o.light);
+                        }
                         *o = s
                     }
                     None => self.project.scenes.push(s),
@@ -1072,43 +1150,8 @@ impl Studio {
                 out.into()
             }
             "edit_place" => self.add(args, |s| &mut s.props)?,
-            "build_object" => {
-                let mut fields = args.clone();
-                fields.as_object_mut().unwrap().remove("scene");
-                let o: Object = parse(&fields)?;
-                let (scene, id, n) = (self.scene_mut(args)?.id.clone(), o.id.clone(), o.parts.len());
-                self.attempt(|p| {
-                    let list = &mut p.scene_mut(&scene).unwrap().objects;
-                    match list.iter_mut().find(|x| x.id == o.id) {
-                        Some(x) => *x = o,
-                        None => list.push(o),
-                    }
-                    Ok(())
-                })?;
-                let o = self.project.scene(&scene).unwrap().objects.iter().find(|o| o.id == id).unwrap();
-                let (c, s) = sets::bounds(&sets::object(o));
-                let short = |v: [f32; 3]| v.map(|v| (v * 10.0).round() / 10.0);
-                json!({ "ok": true, "object": id, "parts": n, "centre": short(c), "size": short(s) }).into()
-            }
-            "edit_object" => {
-                let (scene, id) = (self.scene_mut(args)?.id.clone(), string(args, "id")?.to_string());
-                let at: Option<[f32; 3]> = parse(&args["at"])?;
-                let (yaw, scale) = (args["yaw"].as_f64(), args["scale"].as_f64());
-                let look = view::Edit { color: parse(&args["color"])?, material: parse(&args["material"])?, name: parse(&args["name"])?, delete: args["remove"] == true, ..Default::default() };
-                let lib = &self.library;
-                let known = self.project.scene(&scene).unwrap().objects.iter().map(|o| o.id.clone()).collect::<Vec<_>>().join(", ");
-                let mut p = self.project.clone();
-                let o = p.scene_mut(&scene).unwrap().objects.iter_mut().find(|o| o.id == id).ok_or_else(|| format!("no object '{id}' in that scene; there is: {known}"))?;
-                o.at = at.unwrap_or(o.at);
-                o.yaw = yaw.map_or(o.yaw, |v| v as f32);
-                o.scale = scale.map_or(o.scale, |v| v as f32);
-                view::change(&mut p, lib, &scene, &format!("object:{id}"), 0.0, &look)?;
-                self.attempt(|q| {
-                    *q = p;
-                    Ok(())
-                })?;
-                json!({ "ok": true }).into()
-            }
+            "build_object" => self.build_object(args)?,
+            "edit_object" => self.edit_object(args)?,
             "inspect_set" => {
                 let id = string(args, "environment")?;
                 let s = sets::of(&self.project, id).ok_or_else(|| format!("no set '{id}'; there is: {}", compile::places(&self.project)))?;
@@ -1182,6 +1225,7 @@ impl Studio {
                     "effects" => cut(&mut s.effects, i)?,
                     "props" => cut(&mut s.props, i)?,
                     "objects" => cut(&mut s.objects, i)?,
+                    "tracks" => cut(&mut s.tracks, i)?,
                     other => return Err(format!("no list called '{other}'")),
                 }
                 json!({ "ok": true }).into()
@@ -1362,7 +1406,7 @@ impl Studio {
             duration: length.max(1.0) + 0.5,
             cast: vec![Placement { character: who.id.clone(), at: Spot::Point([0.0, 0.0]), facing: Some(Facing::Yaw(180.0)), face: None }],
             animations: vec![Clip { character: who.id.clone(), animation_id: id, start: 0.0, duration: length, speed: 1.0, looped: None, layer: Layer::Full, fade_in: 0.0, fade_out: 0.0, weight: 1.0 }],
-            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: who.id.clone(), subject2: None, size: Size::Full, angle: 35.0, height: 0.5, fov: 50.0, handheld: false, distance: 0.0 }],
+            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: who.id.clone(), size: Size::Full, angle: 35.0, height: 0.5, fov: 50.0, ..Default::default() }],
             transition: Transition { enter: "cut".into(), exit: "cut".into(), seconds: 0.0 },
             ..Default::default()
         });
@@ -1489,7 +1533,7 @@ impl Studio {
             effects: vec![Effect { kind: "vfx".into(), start: 0.0, duration: length, at: Some(Spot::Point([0.0, 0.0])), strength: 1.0, vfx: v.id.clone(), on: if on { who.unwrap_or_default() } else { String::new() }, height: 0.0, yaw: 0.0, scale, every: 0.0, color: parse(&args["color"])? }],
             // Nothing to see, but something to look at.
             objects: vec![parse(&json!({ "id": "eye", "at": [0.0, up * scale, 0.0], "solid": false, "parts": [{ "at": [0, 0, 0], "size": [0.05, 0.05, 0.05], "transparency": 1.0 }] }))?],
-            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: "eye".into(), subject2: None, size: Size::Full, angle: 20.0, height: away * scale * 0.12, fov: 45.0, handheld: false, distance: away * scale }],
+            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: "eye".into(), size: Size::Full, angle: 20.0, height: away * scale * 0.12, fov: 45.0, distance: away * scale, ..Default::default() }],
             transition: Transition { enter: "cut".into(), exit: "cut".into(), seconds: 0.0 },
             ..Default::default()
         };
@@ -1505,7 +1549,7 @@ impl Studio {
         let marks: Vec<&sets::Mark> = set.marks.iter().filter(|m| m.seat.is_none()).chain(set.marks.iter().filter(|m| m.seat.is_some())).collect();
         let [x0, z0, x1, z1] = set.bounds;
         let wide = (x1 - x0).max(z1 - z0);
-        let shot = |i: usize, subject: &str, angle: f32, height: f32, distance: f32| Shot { start: i as f32, duration: 1.0, kind: ShotKind::Static, subject: subject.into(), subject2: None, size: Size::Wide, angle, height, fov: 60.0, handheld: false, distance };
+        let shot = |i: usize, subject: &str, angle: f32, height: f32, distance: f32| Shot { start: i as f32, duration: 1.0, kind: ShotKind::Static, subject: subject.into(), size: Size::Wide, angle, height, fov: 60.0, distance, ..Default::default() };
         let middle = marks.iter().min_by(|a, b| { let d = |m: &sets::Mark| (m.at[0] - (x0 + x1) / 2.0).hypot(m.at[1] - (z0 + z1) / 2.0); d(a).total_cmp(&d(b)) }).ok_or("the set has no marks to look from")?;
         let mut cameras = Vec::new();
         let mut views = Vec::new();

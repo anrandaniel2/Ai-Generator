@@ -644,7 +644,7 @@ pub fn set(m: &Map) -> Set {
         }
         k.pieces[before..].iter_mut().enumerate().for_each(|(j, p)| p.n = (i + 1) * 100_000 + j);
     }
-    let own = crate::model::Object { id: String::new(), name: String::new(), at: [0.0; 3], yaw: 0.0, scale: 1.0, solid: true, parts: m.parts.clone() };
+    let own = crate::model::Object { parts: m.parts.clone(), ..Default::default() };
     for mut p in sets::object(&own) {
         p.n += 10_000;
         // What stands up like a wall is one to the camera too.
@@ -747,7 +747,7 @@ mod tests {
             put(&mut Put { k: &mut k, at: [0.0; 2], yaw: 0.0, size: 1.0, color: None }, kind, &mut Dice(0x9e37_79b9));
             let parts = bricks(kind).unwrap();
             assert!(!parts.is_empty() && parts.len() <= compile::MOST_PARTS, "{kind}: {}", parts.len());
-            let o = Object { id: String::new(), name: String::new(), at: [0.0; 3], yaw: 0.0, scale: 1.0, solid: true, parts };
+            let o = Object { parts, ..Default::default() };
             for (a, b) in k.pieces.iter().zip(sets::object(&o)) {
                 let (h, g) = (reach(a.turn, a.s), reach(b.turn, b.s));
                 assert!((0..3).all(|i| (h[i] - g[i]).abs() < 0.2 && (a.c[i] - b.c[i]).abs() < 1e-3), "{kind}: {a:?} {b:?}");

@@ -136,6 +136,73 @@ pub struct Character {
     /// 1 is the actor's own; higher is younger, lower is bigger.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub pitch: f32,
+    /// What is changed about the avatar and put on it.
+    #[serde(default, skip_serializing_if = "Look::is_plain")]
+    pub look: Look,
+}
+
+/// Everything about a character that comes on top of `Avatar`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    /// Catalogue items they wear, bodies and heads among them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Worn>,
+    /// Slots of the avatar's own that are taken off, by `avatar::SLOTS`, or
+    /// `accessories`, `clothes`, `body`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub without: Vec<String>,
+    /// Colours by `avatar::LIMBS`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: BTreeMap<String, [u8; 3]>,
+    /// Materials by limb, over the avatar's own surface.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub materials: BTreeMap<String, String>,
+    /// Roblox's own body scales, by `avatar::BUILD`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub build: BTreeMap<String, f32>,
+    /// Times the size of single limbs, `[wide, tall, deep]`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "each_sides")]
+    pub shape: BTreeMap<String, [f32; 3]>,
+    /// Things made from parts that they wear in every scene: `hold` says
+    /// where, `at` is from there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub made: Vec<Object>,
+    /// The animation they stand, walk, run or sit with, by name of the deed.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub moves: BTreeMap<String, u64>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub transparency: f32,
+    /// The colour they shine in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<[u8; 3]>,
+}
+
+impl Look {
+    fn is_plain(&self) -> bool {
+        *self == Look::default()
+    }
+}
+
+/// A catalogue item on a character.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Worn {
+    pub id: u64,
+    /// One of `avatar::SLOTS`.
+    pub slot: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Studs, degrees and times its size away from how it is made; layered
+    /// clothing can't be moved.
+    #[serde(default, skip_serializing_if = "no_turn")]
+    pub at: [f32; 3],
+    #[serde(default, skip_serializing_if = "no_turn")]
+    pub turn: [f32; 3],
+    #[serde(default = "ones", skip_serializing_if = "is_ones", deserialize_with = "sides")]
+    pub scale: [f32; 3],
+    /// How far layered clothing stands off, -1 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puff: Option<f32>,
 }
 
 /// Where a character's look comes from. Both are loaded by the engine from
@@ -167,6 +234,37 @@ fn default_skin() -> [u8; 3] {
 }
 fn one() -> f32 {
     1.0
+}
+fn ones() -> [f32; 3] {
+    [1.0; 3]
+}
+fn is_ones(v: &[f32; 3]) -> bool {
+    *v == [1.0; 3]
+}
+fn level(v: &[f32; 2]) -> bool {
+    *v == [0.0; 2]
+}
+
+/// A size as a whole or side by side: `2` or `[1, 2, 1]`.
+pub fn sides<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f32; 3], D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Sides {
+        All(f32),
+        Each([f32; 3]),
+    }
+    Ok(match Sides::deserialize(d)? {
+        Sides::All(k) => [k; 3],
+        Sides::Each(v) => v,
+    })
+}
+fn each_sides<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, [f32; 3]>, D::Error> {
+    #[derive(Deserialize)]
+    struct One(#[serde(deserialize_with = "sides")] [f32; 3]);
+    Ok(BTreeMap::<String, One>::deserialize(d)?.into_iter().map(|(k, v)| (k, v.0)).collect())
+}
+fn some_sides<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f32; 3]>, D::Error> {
+    sides(d).map(Some)
 }
 fn yes() -> bool {
     true
@@ -224,25 +322,113 @@ pub struct Scene {
     /// Things built from parts for this scene.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<Object>,
+    /// Lighting and sky, by `light::SETTINGS`; what is left out follows from
+    /// the hour and the mood.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub light: BTreeMap<String, Setting>,
+    /// What moves, turns, grows or changes by itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<Track>,
     pub transition: Transition,
+}
+
+/// One setting of the light.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Setting {
+    On(bool),
+    Number(f32),
+    Color([u8; 3]),
+    Text(String),
+}
+
+/// One thing's own movement through a scene.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    /// `object:ID`, `object:ID#2` for one of its parts, `model:ID`,
+    /// `set:Parts/12`, `character:ID` or `light`. There is one track for each.
+    pub id: String,
+    pub keys: Vec<Key>,
+    /// Seconds into the scene that its first moment is at.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub start: f32,
+    /// `loop` begins again, `swing` goes back and forth; empty stays.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repeat: String,
+    /// What it turns and grows around, from its origin and in its own
+    /// directions: a door's hinge.
+    #[serde(default, skip_serializing_if = "no_turn")]
+    pub pivot: [f32; 3],
+}
+
+/// How something is at a moment; what is left out isn't touched.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Key {
+    pub time: f32,
+    /// How it gets here from the moment before, one of `track::EASES`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub ease: String,
+    /// Studs from where it stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<[f32; 3]>,
+    /// Degrees around its own X, Y and Z; 720 is twice around.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<[f32; 3]>,
+    /// Times its size.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "some_sides")]
+    pub scale: Option<[f32; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    /// 0 as it is, 1 gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transparency: Option<f32>,
+    /// Times how bright its lamps are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<f32>,
+    /// For `light`: any of its numbers and colours.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub light: BTreeMap<String, Setting>,
 }
 
 /// Something put together from parts: a cake, a car, a throne.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Object {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// Where its origin stands: `[x, y, z]`, with y 0 on the floor.
+    /// Where its origin stands: `[x, y, z]`, with y 0 on the floor; or from
+    /// the place on the body that holds it.
+    #[serde(default)]
     pub at: [f32; 3],
     #[serde(default)]
     pub yaw: f32,
+    /// Degrees it leans over around X and Z.
+    #[serde(default, skip_serializing_if = "level")]
+    pub tilt: [f32; 2],
     #[serde(default = "one")]
     pub scale: f32,
+    /// Times its size along each of its own sides, on top of `scale`.
+    #[serde(default = "ones", skip_serializing_if = "is_ones", deserialize_with = "sides")]
+    pub stretch: [f32; 3],
+    /// The character who has it, and where on the body (`avatar::HOLDS`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub on: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hold: String,
+    /// How much it swings with the one who wears it, as cloth does.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sway: f32,
     /// People walk around it.
     #[serde(default = "yes")]
     pub solid: bool,
     pub parts: Vec<Brick>,
+}
+
+impl Default for Object {
+    fn default() -> Self {
+        Object { id: String::new(), name: String::new(), at: [0.0; 3], yaw: 0.0, tilt: [0.0; 2], scale: 1.0, stretch: [1.0; 3], on: String::new(), hold: String::new(), sway: 0.0, solid: true, parts: vec![] }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -375,6 +561,8 @@ pub enum ShotKind {
     Follow,
     CraneUp,
     CraneDown,
+    /// Goes along `path`.
+    Path,
     /// Slides sideways past the subject.
     Track,
     /// Past `subject2`'s shoulder onto `subject`.
@@ -419,6 +607,36 @@ pub struct Shot {
     /// Studs from the subject, instead of what `size` stands for; 0 for that.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub distance: f32,
+    /// Degrees the picture leans to a side.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub roll: f32,
+    /// The field of view at its end; 0 for no zoom.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub zoom: f32,
+    /// For `path`: where the camera itself is, moment by moment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<Stop>,
+}
+
+impl Default for Shot {
+    fn default() -> Self {
+        Shot { start: 0.0, duration: 0.0, kind: ShotKind::Static, subject: String::new(), subject2: None, size: Size::Medium, angle: 0.0, height: 0.0, fov: fov(), handheld: false, distance: 0.0, roll: 0.0, zoom: 0.0, path: vec![] }
+    }
+}
+
+/// A moment of a camera's own way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stop {
+    /// Seconds into the shot.
+    pub time: f32,
+    pub at: [f32; 3],
+    /// The point it looks at; without one, the shot's subject.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fov: Option<f32>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub roll: f32,
 }
 
 fn fov() -> f32 {
@@ -644,11 +862,45 @@ fn is_single(n: &u32) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Prop {
     pub model: String,
+    /// Its own name in the scene; the model's when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// Where it stands, or from the place on the body that holds it.
+    #[serde(default)]
     pub at: [f32; 3],
+    /// Who has it and where, as an object.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub on: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hold: String,
     #[serde(default)]
     pub yaw: f32,
+    #[serde(default, skip_serializing_if = "level")]
+    pub tilt: [f32; 2],
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale: f32,
+    /// Times its size along each of its own sides, on top of `scale`.
+    #[serde(default = "ones", skip_serializing_if = "is_ones", deserialize_with = "sides")]
+    pub stretch: [f32; 3],
     #[serde(default = "yes")]
     pub anchored: bool,
+}
+
+impl Default for Prop {
+    fn default() -> Self {
+        Prop { model: String::new(), id: String::new(), at: [0.0; 3], on: String::new(), hold: String::new(), yaw: 0.0, tilt: [0.0; 2], scale: 1.0, stretch: [1.0; 3], anchored: true }
+    }
+}
+
+impl Prop {
+    /// What it goes by in its scene.
+    pub fn name(&self) -> &str {
+        if self.id.is_empty() { &self.model } else { &self.id }
+    }
+    /// Times its size along each side.
+    pub fn size(&self) -> [f32; 3] {
+        self.stretch.map(|v| v * self.scale)
+    }
 }
 
 /// How a scene comes in and goes out: `cut`, `fade`, `white`, `wipe`.

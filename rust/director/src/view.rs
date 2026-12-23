@@ -106,6 +106,10 @@ impl Item {
         !matches!(self.kind, Kind::Part | Kind::Brick)
     }
 
+    /// The character who has it.
+    fn rides(&self) -> Option<&str> {
+        self.parent.strip_prefix("character:")
+    }
 
     fn corners(&self) -> [V; 8] {
         std::array::from_fn(|i| {
@@ -331,7 +335,7 @@ const AXES: [[u8; 4]; 3] = [[255, 92, 92, 255], [122, 230, 120, 255], [96, 160, 
 const LIT: [u8; 4] = [255, 255, 255, 255];
 
 /// Middle and size of an imported model, as its file has it.
-fn file_box(file: &Path) -> Option<(V, V)> {
+pub(crate) fn file_box(file: &Path) -> Option<(V, V)> {
     let dom = clip::read_dom(&std::fs::read(file).ok()?).ok()?;
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
     for i in dom.descendants() {
@@ -364,8 +368,15 @@ impl View {
                 }
                 for o in s.iter().flat_map(|s| &s.objects) {
                     // the box in the object's own directions, then turned
-                    let (c, size) = sets::bounds(&sets::object(&Object { at: [0.0; 3], yaw: 0.0, ..o.clone() }));
-                    let turn = yawed(o.yaw);
+                    let (c, size) = sets::bounds(&sets::object(&Object { at: [0.0; 3], yaw: 0.0, tilt: [0.0; 2], ..o.clone() }));
+                    let turn = sets::stance(o.yaw, o.tilt);
+                    if let Some(a) = r.actors.iter().find(|a| a.id == o.on) {
+                        // Somebody has it: its place counts from them.
+                        let k = project.character(&a.id).map_or(1.0, |c| c.scale);
+                        let from = add(by(held_at(&o.hold), k), o.at);
+                        items.push(Item { id: format!("object:{}", o.id), name: if o.name.is_empty() { o.id.clone() } else { o.name.clone() }, kind: Kind::Object, c: add(from, mul(turn, c)), s: size, turn, yaw: o.yaw, pivot: from, parent: format!("character:{}", a.id), form: Form::Block });
+                        continue;
+                    }
                     items.push(Item { id: format!("object:{}", o.id), name: if o.name.is_empty() { o.id.clone() } else { o.name.clone() }, kind: Kind::Object, c: add(o.at, mul(turn, c)), s: size, turn, yaw: o.yaw, pivot: o.at, parent: String::new(), form: Form::Block });
                     for (n, (p, b)) in sets::object(o).into_iter().zip(&o.parts).enumerate() {
                         items.push(Item { id: format!("brick:{}#{n}", o.id), name: p.name, kind: Kind::Brick, c: p.c, s: p.s, turn: p.turn, yaw: b.turn[1], pivot: p.c, parent: format!("object:{}", o.id), form: p.form });
@@ -374,8 +385,12 @@ impl View {
                 for (i, p) in s.iter().flat_map(|s| s.props.iter().enumerate()) {
                     let Some(m) = project.models.iter().find(|m| m.id == p.model) else { continue };
                     let (c, size) = *self.boxes.entry(m.file.clone()).or_insert_with(|| file_box(&dir.join(&m.file)).unwrap_or(([0.0, 1.0, 0.0], [2.0; 3])));
-                    let turn = yawed(p.yaw);
-                    items.push(Item { id: format!("model:{}#{i}", p.model), name: m.name.clone(), kind: Kind::Model, c: add(p.at, mul(turn, c)), s: size, turn, yaw: p.yaw, pivot: p.at, parent: String::new(), form: Form::Block });
+                    let turn = sets::stance(p.yaw, p.tilt);
+                    let k = p.size();
+                    let (c, size) = ([0, 1, 2].map(|i| c[i] * k[i]), [0, 1, 2].map(|i| size[i] * k[i]));
+                    let who = r.actors.iter().find(|a| a.id == p.on);
+                    let at = who.map_or(p.at, |a| add(by(held_at(&p.hold), project.character(&a.id).map_or(1.0, |c| c.scale)), p.at));
+                    items.push(Item { id: format!("model:{}#{i}", p.model), name: if p.id.is_empty() { m.name.clone() } else { p.id.clone() }, kind: Kind::Model, c: add(at, mul(turn, c)), s: size, turn, yaw: p.yaw, pivot: at, parent: who.map_or(String::new(), |a| format!("character:{}", a.id)), form: Form::Block });
                 }
                 // Effects that have a place; `fx` is in step with them as
                 // long as nothing is wrong.
@@ -488,8 +503,15 @@ impl View {
         let s = self.at()?;
         match id.strip_prefix("character:") {
             Some(who) => s.people.iter().find(|p| p.0 == who).map(|p| Self::person(p, self.time)),
-            None => s.items.iter().find(|i| i.id == id).cloned(),
+            None => s.items.iter().find(|i| i.id == id).map(|i| self.worn(s, i)),
         }
+    }
+
+    /// Something a character has, where they are now; all else as it is.
+    fn worn(&self, s: &Scene3, i: &Item) -> Item {
+        let Some(p) = i.rides().and_then(|w| s.people.iter().find(|p| p.0 == w)).map(|p| Self::person(p, self.time)) else { return i.clone() };
+        let to = |v: V| add(p.pivot, mul(p.turn, v));
+        Item { c: to(i.c), pivot: to(i.pivot), turn: sets::mul3(p.turn, i.turn), yaw: i.yaw, ..i.clone() }
     }
 
     /// The selected thing where the finger has it.
@@ -543,7 +565,7 @@ impl View {
         let mut best: Option<(f32, Item)> = None;
         let open = self.opened();
         // An object is taken as one until it is selected, then part by part.
-        for i in s.items.iter().filter(|i| !i.ground() && if i.kind == Kind::Brick { i.parent == open } else { i.id != open }).cloned().chain(s.people.iter().map(|p| Self::person(p, self.time))) {
+        for i in s.items.iter().filter(|i| !i.ground() && if i.kind == Kind::Brick { i.parent == open } else { i.id != open }).map(|i| self.worn(s, i)).chain(s.people.iter().map(|p| Self::person(p, self.time))) {
             if let Some(d) = i.hit(self.now.pos, dir) {
                 // someone in a chair comes before the chair
                 let d = if i.kind == Kind::Character { d - 1.2 } else { d };
@@ -619,7 +641,7 @@ impl View {
         if self.tool == Tool::Select {
             return None;
         }
-        if self.tool == Tool::Scale && i.kind != Kind::Model {
+        if self.tool == Tool::Scale {
             let near = self.sides(&i).into_iter().filter_map(|(k, w, p)| Some((Self::near(on(p)?, at, aspect), k, w))).min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((_, k, w)) = near.filter(|n| n.0 < 0.045) {
                 return Some(Grip::Side(k, w, self.along(&i, Self::out(&i, k, w), at, aspect)?));
@@ -847,7 +869,7 @@ impl View {
             *v -= dt;
             *v > 0.0
         });
-        if let Some(i) = self.item(&self.selected).filter(|i| self.held != Held::default() && i.kind != Kind::Effect) {
+        if let Some(i) = self.item(&self.selected).filter(|i| self.held != Held::default() && i.kind != Kind::Effect && i.rides().is_none()) {
             let (model, part) = i.place(&scene, &set);
             let h = &self.held;
             eye.nudge = Some(Nudge { model, part, by: h.by, yaw: h.yaw, pivot: add(i.pivot, [x, 0.0, 0.0]), grow: h.grow, times: 1.0 + h.more });
@@ -878,7 +900,7 @@ impl View {
                 Some(Touch::Hold(g)) => Some(g),
                 _ => None,
             };
-            if self.tool == Tool::Scale && i.kind != Kind::Model {
+            if self.tool == Tool::Scale {
                 for (k, w, p) in self.sides(&i) {
                     let color = if matches!(grip, Some(Grip::Side(a, b, _)) if a == k && b == w) { LIT } else { AXES[k] };
                     let foot = add(i.c, by(Self::out(&i, k, w), i.s[k] / 2.0));
@@ -956,7 +978,7 @@ impl View {
         json!({
             "scene": self.scene, "revision": self.revision, "film": self.film, "follow": self.follow, "snap": self.snap, "grid": self.grid, "angle": self.angle, "tool": self.tool,
             "set": self.at().map_or("", |s| &s.set),
-            "stage": project.scene(&self.scene).map(|s| json!({ "clock": s.clock.or_else(|| sets::base(project, &s.environment).map(|e| e.clock)), "mood": s.mood, "title": s.title })),
+            "stage": project.scene(&self.scene).map(|s| json!({ "clock": s.clock.or_else(|| sets::base(project, &s.environment).map(|e| e.clock)), "mood": s.mood, "title": s.title, "light": s.light })),
             "time": self.time, "length": self.at().map_or(0.0, |s| s.dur),
             "scenes": self.scenes.iter().map(|s| json!({ "id": s.id, "title": if s.title.is_empty() { &s.id } else { &s.title } })).collect::<Vec<_>>(),
             "holding": matches!(self.touch, Some(Touch::Hold(_))) || self.settling,
@@ -984,6 +1006,10 @@ fn describe(project: &Project, v: &View, i: &Item) -> Value {
         Some(("object", id)) => {
             if let Some(o) = project.scene(&s.id).and_then(|s| s.objects.iter().find(|o| o.id == id)) {
                 out["scale"] = json!(o.scale);
+                out["stretch"] = json!(o.stretch);
+                out["tilt"] = json!(o.tilt);
+                out["on"] = o.on.clone().into();
+                out["hold"] = o.hold.clone().into();
                 out["parts"] = o.parts.len().into();
                 out["solid"] = o.solid.into();
                 if let [b] = &o.parts[..] {
@@ -1016,6 +1042,11 @@ fn describe(project: &Project, v: &View, i: &Item) -> Value {
         Some(("model", key)) => {
             if let Some(p) = key.rsplit_once('#').and_then(|k| project.scene(&s.id)?.props.get(k.1.parse::<usize>().ok()?)) {
                 out["anchored"] = p.anchored.into();
+                out["scale"] = json!(p.scale);
+                out["stretch"] = json!(p.stretch);
+                out["tilt"] = json!(p.tilt);
+                out["on"] = p.on.clone().into();
+                out["hold"] = p.hold.clone().into();
             }
         }
         Some(("effect", n)) => {
@@ -1050,6 +1081,13 @@ pub struct Edit {
     pub turn: Option<f32>,
     /// Times its size.
     pub scale: Option<f32>,
+    /// An object's or a model's new share of its size along each side, and
+    /// how it leans.
+    pub stretch: Option<V>,
+    pub tilt: Option<[f32; 2]>,
+    /// Who gets an object, and where; nobody for an empty name.
+    pub on: Option<String>,
+    pub hold: Option<String>,
     /// A part's new sides, in its own directions.
     pub size: Option<V>,
     /// A brick's new turn around X, Y and Z.
@@ -1071,6 +1109,28 @@ pub struct Edit {
     pub reset: bool,
     pub delete: bool,
     pub duplicate: bool,
+}
+
+/// About where a place on a body is, from the floor under them.
+fn held_at(hold: &str) -> V {
+    match hold {
+        "right_hand" => [1.5, 2.1, 0.0],
+        "left_hand" => [-1.5, 2.1, 0.0],
+        "head" => [0.0, 4.5, 0.0],
+        "hat" => [0.0, 5.1, 0.0],
+        "face" => [0.0, 4.5, -0.6],
+        "neck" => [0.0, 3.9, 0.0],
+        "front" => [0.0, 3.2, -0.5],
+        "back" => [0.0, 3.2, 0.5],
+        "left_shoulder" => [-0.85, 3.9, 0.0],
+        "right_shoulder" => [0.85, 3.9, 0.0],
+        "waist" => [0.0, 2.2, 0.0],
+        "waist_front" => [0.0, 2.2, -0.5],
+        "waist_back" => [0.0, 2.2, 0.5],
+        "left_foot" => [-0.5, 0.0, 0.0],
+        "right_foot" => [0.5, 0.0, 0.0],
+        _ => [0.0, 3.0, 0.0],
+    }
 }
 
 /// Effects that play somewhere, not everywhere.
@@ -1104,7 +1164,7 @@ pub fn insert(project: &mut Project, lib: &Library, scene: &str, what: &str, at:
         let s = p.scene_mut(scene).ok_or("that scene is gone")?;
         let mut object = |name: &str, parts: Vec<Brick>| {
             let id = free(&s.objects, &name.to_lowercase().replace(' ', "_"));
-            s.objects.push(Object { id: id.clone(), name: name.into(), at, yaw: 0.0, scale: 1.0, solid: true, parts });
+            s.objects.push(Object { id: id.clone(), name: name.into(), at, parts, ..Default::default() });
             format!("object:{id}")
         };
         match kind {
@@ -1124,7 +1184,7 @@ pub fn insert(project: &mut Project, lib: &Library, scene: &str, what: &str, at:
                 Ok(object(&name, parts))
             }
             "model" if model => {
-                s.props.push(Prop { model: key.into(), at, yaw: 0.0, anchored: true });
+                s.props.push(Prop { model: key.into(), at, ..Default::default() });
                 Ok(format!("model:{key}#{}", s.props.len() - 1))
             }
             "vfx" => {
@@ -1158,6 +1218,14 @@ pub fn stage(project: &mut Project, lib: &Library, scene: &str, a: &Value) -> Re
         if let Some(m) = a["mood"].as_str() {
             s.mood = m.into();
         }
+        // One setting at a time; nothing puts it back to what it was.
+        for (k, v) in a["light"].as_object().into_iter().flatten() {
+            if v.is_null() {
+                s.light.remove(k);
+            } else {
+                s.light.insert(k.clone(), serde_json::from_value(v.clone()).map_err(|e| e.to_string())?);
+            }
+        }
         if let Some(t) = a["title"].as_str() {
             s.title = t.into();
         }
@@ -1190,6 +1258,41 @@ fn checked(project: &mut Project, lib: &Library, scene: &str, f: impl FnOnce(&mu
     r
 }
 
+/// What somebody has moves in their own directions.
+fn theirs(project: &Project, lib: &Library, scene: &str, who: &str, t: f32, d: V) -> V {
+    if who.is_empty() || d == [0.0; 3] {
+        return d;
+    }
+    let mut c = Compiled::default();
+    compile::scene(project, lib, project.scene(scene).unwrap(), 0.0, &mut c);
+    match c.scenes.first().and_then(|s| s.actors.iter().find(|a| a.id == who)) {
+        Some(a) => unmul(yawed(a.motion.facing(t)), d),
+        None => d,
+    }
+}
+
+/// Somewhere on the floor to put down what nobody has any more.
+fn free_spot(project: &Project, scene: &str) -> V {
+    compile::set_of(project, project.scene(scene).unwrap()).and_then(|s| s.marks.first().map(|m| [m.at[0], 0.0, m.at[1]])).unwrap_or_default()
+}
+
+/// Gives a thing to somebody, or takes it from them.
+fn hand(e: &Edit, floor: V, on: &mut String, hold: &mut String, at: &mut V) {
+    if let Some(who) = e.on.as_ref().filter(|w| *w != on) {
+        // (its place counts from somewhere else now)
+        *at = if who.is_empty() { floor } else { [0.0; 3] };
+        *on = who.clone();
+        if who.is_empty() {
+            hold.clear();
+        } else if hold.is_empty() {
+            *hold = "right_hand".into();
+        }
+    }
+    if let Some(h) = e.hold.as_ref().filter(|_| !on.is_empty()) {
+        *hold = h.clone();
+    }
+}
+
 fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: &Edit) -> Result<String, String> {
     let (kind, key) = id.split_once(':').ok_or("nothing is selected")?;
     let environment = project.scene(scene).ok_or("that scene is gone")?.environment.clone();
@@ -1216,7 +1319,7 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
                 let list = &mut project.scene_mut(scene).unwrap().objects;
                 let n = free(list, &p.name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase());
                 let n = if n.is_empty() { free(list, "part") } else { n };
-                list.push(Object { id: n.clone(), name: p.name, at, yaw: 0.0, scale: 1.0, solid: true, parts: vec![b] });
+                list.push(Object { id: n.clone(), name: p.name, at, parts: vec![b], ..Default::default() });
                 return Ok(format!("object:{n}"));
             }
             let base = sets::base(project, &environment).and_then(|s| s.pieces.into_iter().find(|p| p.key() == key)).ok_or_else(gone)?;
@@ -1268,10 +1371,15 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
                 let part = Edit { size: e.size, angles: e.angles, shape: e.shape, transparency: e.transparency, light: e.light, text: e.text.clone(), ..Default::default() };
                 make(project, lib, scene, &format!("brick:{key}#0"), t, &part)?;
             }
+            let d = theirs(project, lib, scene, &project.scene(scene).unwrap().objects[i].on, t, d);
+            let floor = free_spot(project, scene);
             let o = &mut project.scene_mut(scene).unwrap().objects[i];
             o.at = add(o.at, d).map(round);
             o.yaw = (o.yaw + turn).rem_euclid(360.0);
-            o.scale = round((o.scale * k).clamp(0.05, 20.0));
+            o.scale = round((o.scale * k).clamp(0.01, 100.0));
+            o.stretch = e.stretch.unwrap_or(o.stretch).map(|v| round(v.clamp(0.01, 100.0)));
+            o.tilt = e.tilt.unwrap_or(o.tilt);
+            hand(e, floor, &mut o.on, &mut o.hold, &mut o.at);
             o.solid = e.solid.unwrap_or(o.solid);
             if let Some(n) = &e.name {
                 o.name = n.clone();
@@ -1314,13 +1422,15 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
                 o.parts.push(b);
                 return Ok(format!("brick:{of}#{}", o.parts.len() - 1));
             }
-            let (yaw, scale) = (o.yaw, o.scale);
+            let (whole, big) = (sets::stance(o.yaw, o.tilt), o.stretch.map(|v| v * o.scale));
             let b = &mut o.parts[n];
-            b.at = add(b.at, by(unmul(yawed(yaw), d), 1.0 / scale)).map(round);
+            let d = unmul(whole, d);
+            b.at = [0, 1, 2].map(|i| round(b.at[i] + d[i] / big[i]));
             if let Some(s) = e.size {
                 // (a cylinder's length is the engine's X and our Y)
                 let s = if b.shape == Form::Cylinder { [s[1], s[0], s[2]] } else { s };
-                b.size = s.map(|v| round((v / scale).clamp(0.05, 2048.0)));
+                let more = sets::grown(sets::mul3(yawed(b.turn[1]), sets::mul3(sets::pitched(b.turn[0]), sets::rolled(b.turn[2]))), big);
+                b.size = [0, 1, 2].map(|i| round((s[i] / more[i]).clamp(0.05, 2048.0)));
             }
             b.size = b.size.map(|v| round((v * k).max(0.05)));
             b.turn = e.angles.unwrap_or(b.turn).map(|v| round(v.rem_euclid(360.0)));
@@ -1376,6 +1486,9 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
         }
         "model" => {
             let i: usize = key.rsplit_once('#').and_then(|k| k.1.parse().ok()).ok_or_else(gone)?;
+            let on = project.scene(scene).unwrap().props.get(i).ok_or_else(gone)?.on.clone();
+            let d = theirs(project, lib, scene, &on, t, d);
+            let floor = free_spot(project, scene);
             let list = &mut project.scene_mut(scene).unwrap().props;
             let p = list.get_mut(i).ok_or_else(gone)?;
             if e.delete {
@@ -1391,13 +1504,17 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
             }
             p.at = add(p.at, d).map(round);
             p.yaw = (p.yaw + turn).rem_euclid(360.0);
+            p.scale = round((p.scale * k).clamp(0.01, 100.0));
+            p.stretch = e.stretch.unwrap_or(p.stretch).map(|v| round(v.clamp(0.01, 100.0)));
+            p.tilt = e.tilt.unwrap_or(p.tilt);
+            hand(e, floor, &mut p.on, &mut p.hold, &mut p.at);
             p.anchored = e.anchored.unwrap_or(p.anchored);
             Ok(id.into())
         }
         "character" => {
             if k != 1.0 {
                 let c = project.characters.iter_mut().find(|c| c.id == key).ok_or_else(gone)?;
-                c.scale = round((c.scale * k).clamp(0.6, 1.3));
+                c.scale = round((c.scale * k).clamp(0.2, 5.0));
             }
             if let (Some(n), Some(c)) = (&e.name, project.characters.iter_mut().find(|c| c.id == key)) {
                 c.name = n.clone();

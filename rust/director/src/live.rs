@@ -15,6 +15,7 @@ use crate::{
     model::*,
     place::{self, APART},
     sets::{self, Piece},
+    track,
 };
 
 /// What the film in the engine shows.
@@ -59,7 +60,7 @@ fn r(v: f32) -> f64 {
     (v as f64 * 1e4).round() / 1e4
 }
 
-fn spec(p: &Piece, x: f32) -> Value {
+pub(crate) fn spec(p: &Piece, x: f32) -> Value {
     let t = p.turn;
     let mut v = json!({
         "n": p.name, "c": [r(p.c[0] + x), r(p.c[1]), r(p.c[2])], "s": p.s.map(r), "col": p.color,
@@ -67,6 +68,9 @@ fn spec(p: &Piece, x: f32) -> Value {
     });
     if t != sets::yawed(0.0) {
         v["r"] = json!([t.x.x, t.x.y, t.x.z, t.y.x, t.y.y, t.y.z, t.z.x, t.z.y, t.z.z].map(r));
+    }
+    if p.squeezed() {
+        v["f"] = json!(true);
     }
     if !p.texture.is_empty() {
         v["v"] = json!(p.texture);
@@ -129,11 +133,18 @@ impl Show {
         for (s, r) in c.scenes.iter().filter_map(|r| Some((project.scene(&r.id)?, r))) {
             let x = self.origins[&r.set];
             for o in &s.objects {
-                let model = format!("prop:{}:{}", r.id, o.id);
+                let model = track::object_name(&r.id, &o.id);
                 parts.extend(sets::object(o).iter().map(|p| ((model.clone(), p.key()), spec(p, x))));
             }
             for (i, p) in s.props.iter().enumerate() {
-                props.insert(format!("prop:{}:{}#{i}", r.id, p.model), json!({ "model": p.model, "at": [p.at[0] + x, p.at[1], p.at[2]], "yaw": p.yaw }));
+                let mut v = json!({ "model": p.model, "at": [p.at[0] + x, p.at[1], p.at[2]], "yaw": p.yaw });
+                if p.tilt != [0.0; 2] {
+                    v["tilt"] = json!(p.tilt);
+                }
+                if p.size() != [1.0; 3] {
+                    v["size"] = json!(p.size());
+                }
+                props.insert(track::prop_name(&r.id, i, p), v);
             }
         }
         let cast: BTreeMap<String, Value> = place::cast(project).into_iter().map(|v| (v["id"].as_str().unwrap_or("").to_string(), v)).collect();
@@ -185,7 +196,7 @@ impl Show {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::{compile::tests::project, library::tests::library};
 

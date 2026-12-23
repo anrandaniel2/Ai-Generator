@@ -273,6 +273,38 @@ pub fn search_models(http: &dyn Http, keyword: &str, limit: usize) -> Result<Vec
         .collect())
 }
 
+/// The avatar catalogue, paid items too: what is for a slot, or bundles.
+pub fn search_catalog(http: &dyn Http, keyword: &str, place: (u32, u32)) -> Result<Vec<Value>, String> {
+    let url = format!("https://catalog.roblox.com/v1/search/items/details?Keyword={}&Category={}&Subcategory={}&Limit=30", encode(keyword), place.0, place.1);
+    let r = get(http, &url)?;
+    Ok(r["data"].as_array().into_iter().flatten().map(found).collect())
+}
+
+fn found(d: &Value) -> Value {
+    let mut v = serde_json::json!({ "id": d["id"], "name": d["name"], "price": d["price"].as_u64().unwrap_or(0), "by": d["creatorName"] });
+    if d["itemType"] == "Bundle" {
+        let has: Vec<&str> = d["bundledItems"].as_array().into_iter().flatten().filter(|i| i["type"] == "Asset").filter_map(|i| i["assetType"].as_u64().and_then(crate::avatar::slot_of)).collect();
+        v["bundle"] = true.into();
+        v["has"] = has.into();
+    } else if let Some(s) = d["assetType"].as_u64().and_then(crate::avatar::slot_of) {
+        v["slot"] = s.into();
+    }
+    v
+}
+
+/// A bundle's name, and its items by id, name and asset type.
+pub fn bundle(http: &dyn Http, id: u64) -> Result<(String, Vec<(u64, String, u64)>), String> {
+    let d = get(http, &format!("https://catalog.roblox.com/v1/bundles/{id}/details"))?;
+    let items = d["items"].as_array().into_iter().flatten().filter(|i| i["type"] == "Asset").filter_map(|i| Some((i["id"].as_u64()?, i["name"].as_str().unwrap_or("").to_string(), i["assetType"].as_u64()?))).collect();
+    Ok((d["name"].as_str().unwrap_or("bundle").to_string(), items))
+}
+
+/// A catalogue item's name and asset type.
+pub fn item(http: &dyn Http, id: u64) -> Result<(String, u64), String> {
+    let d = get(http, &format!("https://economy.roblox.com/v2/assets/{id}/details"))?;
+    Ok((d["Name"].as_str().unwrap_or("").to_string(), d["AssetTypeId"].as_u64().ok_or("Roblox doesn't say what it is")?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

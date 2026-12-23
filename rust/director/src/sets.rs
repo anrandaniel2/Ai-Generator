@@ -80,6 +80,17 @@ impl Piece {
         format!("{}/{}", self.folder, self.n)
     }
 
+    /// A ball that isn't round or a cylinder that is flattened. Roblox draws
+    /// those as round as their shortest side, unless a mesh fills them out.
+    pub fn squeezed(&self) -> bool {
+        let odd = |a: f32, b: f32| (a - b).abs() > 0.01 * a.max(b);
+        match self.form {
+            Form::Ball => odd(self.s[0], self.s[1]) || odd(self.s[1], self.s[2]),
+            Form::Cylinder => odd(self.s[1], self.s[2]),
+            _ => false,
+        }
+    }
+
     /// Enum.PartType value.
     pub fn shape(&self) -> u32 {
         match self.form {
@@ -102,7 +113,9 @@ impl Piece {
             .with_property("MaterialVariant", self.texture.clone())
             .with_property("TopSurface", Enum::from_u32(0))
             .with_property("BottomSurface", Enum::from_u32(0));
-        if self.form != Form::Block {
+        if self.squeezed() {
+            b = b.with_child(InstanceBuilder::new("SpecialMesh").with_name("Mesh").with_property("MeshType", Enum::from_u32(if self.form == Form::Ball { 3 } else { 4 })));
+        } else if self.form != Form::Block {
             b = b.with_property("Shape", Enum::from_u32(self.shape()));
         }
         if self.transparency > 0.0 {
@@ -159,22 +172,37 @@ fn footprint(c: [f32; 3], turn: Matrix3, s: [f32; 3]) -> Option<Block> {
     (c[1] - h[1] < 4.5 && c[1] + h[1] > 0.6).then(|| [c[0] - h[0], c[2] - h[2], c[0] + h[0], c[2] + h[2]])
 }
 
+/// How something stands: turned, then leaning.
+pub fn stance(yaw: f32, tilt: [f32; 2]) -> Matrix3 {
+    mul3(yawed(yaw), mul3(pitched(tilt[0]), rolled(tilt[1])))
+}
+
+/// How much longer the sides of a part get when what it belongs to, in
+/// which it is turned by `m`, grows by `k`.
+pub fn grown(m: Matrix3, k: [f32; 3]) -> [f32; 3] {
+    let side = |a: [f32; 3]| (0..3).map(|i| (a[i] * k[i]).powi(2)).sum::<f32>().sqrt();
+    [side([m.x.x, m.y.x, m.z.x]), side([m.x.y, m.y.y, m.z.y]), side([m.x.z, m.y.z, m.z.z])]
+}
+
 /// The parts of an object where they stand in the scene.
 pub fn object(o: &Object) -> Vec<Piece> {
-    let turn = yawed(o.yaw);
+    let turn = stance(o.yaw, o.tilt);
+    let big = o.stretch.map(|v| v * o.scale);
     o.parts
         .iter()
         .enumerate()
         .map(|(n, b)| {
-            let p = mul(turn, b.at.map(|v| v * o.scale));
+            let p = mul(turn, [0, 1, 2].map(|i| b.at[i] * big[i]));
             let about = |deg: f32, m: fn(f32, f32) -> Matrix3| {
                 let (s, c) = deg.to_radians().sin_cos();
                 m(s, c)
             };
             let x = about(b.turn[0], |s, c| Matrix3::new(Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, c, -s), Vector3::new(0.0, s, c)));
             let z = about(b.turn[2], |s, c| Matrix3::new(Vector3::new(c, -s, 0.0), Vector3::new(s, c, 0.0), Vector3::new(0.0, 0.0, 1.0)));
-            let mut turn = mul3(turn, mul3(yawed(b.turn[1]), mul3(x, z)));
-            let mut s = b.size.map(|v| (v * o.scale).max(0.05));
+            let own = mul3(yawed(b.turn[1]), mul3(x, z));
+            let more = grown(own, big);
+            let mut turn = mul3(turn, own);
+            let mut s = [0, 1, 2].map(|i| (b.size[i] * more[i]).max(0.05));
             if b.shape == Form::Cylinder {
                 (s, turn) = ([s[1], s[0], s[2]], mul3(turn, on_end()));
             }
@@ -241,7 +269,7 @@ pub fn bounds(pieces: &[Piece]) -> ([f32; 3], [f32; 3]) {
 }
 
 pub fn object_blocks(o: &Object) -> Vec<Block> {
-    if !o.solid { vec![] } else { object(o).iter().filter_map(|p| footprint(p.c, p.turn, p.s)).collect() }
+    if !o.solid || !o.on.is_empty() { vec![] } else { object(o).iter().filter_map(|p| footprint(p.c, p.turn, p.s)).collect() }
 }
 
 impl Set {
@@ -251,7 +279,7 @@ impl Set {
 
     /// The set's folders as instances.
     pub fn model(&self) -> Vec<InstanceBuilder> {
-        FOLDERS.iter().map(|f| InstanceBuilder::new("Folder").with_name(*f).with_children(self.pieces.iter().filter(|p| p.folder == *f).map(Piece::instance))).collect()
+        FOLDERS.iter().map(|f| InstanceBuilder::new("Folder").with_name(*f).with_children(self.pieces.iter().filter(|p| p.folder == *f).map(|p| p.instance().with_property("Attributes", crate::place::keyed(&p.key()))))).collect()
     }
 
     /// Applies what the user or the director changed about its parts.
@@ -395,8 +423,8 @@ pub fn worn(p: &Piece) -> String {
 pub fn no_material(project: &Project, name: &str) -> Option<String> {
     let t = texture(name);
     if !t.is_empty() {
-        let has = project.textures.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ");
-        return (!project.textures.iter().any(|x| x.id == t)).then(|| format!("the texture '{t}' isn't in this project{}; import_texture brings it in", if has.is_empty() { String::new() } else { format!(" (it has {has})") }));
+        let has = project.textures.iter().filter(|t| !crate::textures::is_sky(t)).map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ");
+        return (!project.textures.iter().any(|x| x.id == t && !crate::textures::is_sky(x))).then(|| format!("the texture '{t}' isn't in this project{}; import_texture brings it in", if has.is_empty() { String::new() } else { format!(" (it has {has})") }));
     }
     material(name).is_none().then(|| format!("no material called '{name}'; there is: {}, or texture:<id>", MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")))
 }

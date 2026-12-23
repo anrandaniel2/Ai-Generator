@@ -9,10 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::{
+    avatar,
     library::{self, stride_speed, Access, AnimationEntry, Library},
+    light,
     model::*,
     path,
     sets::{self, Set},
+    track::{self, Held, Run},
     tunes, voice,
 };
 
@@ -66,7 +69,13 @@ pub struct Actor {
 #[serde(untagged)]
 pub enum Aim {
     Actor { c: String },
-    Point { p: [f32; 3], yaw: f32 },
+    Point {
+        p: [f32; 3],
+        yaw: f32,
+        /// The thing it is on, which may move.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        m: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -82,6 +91,19 @@ pub struct Cam {
     pub height: f32,
     pub fov: f32,
     pub hand: bool,
+    #[serde(skip_serializing_if = "zero")]
+    pub roll: f32,
+    /// The field of view it ends with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
+    /// `[time, x, y, z, fov, roll, look x, y, z]`; without the last three it
+    /// looks at the subject.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<Vec<f32>>,
+}
+
+fn zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -166,6 +188,13 @@ pub struct Reel {
     pub says: Vec<Say>,
     pub sfx: Vec<Sfx>,
     pub fx: Vec<Fx>,
+    /// Lighting and sky over the look its hour and mood give it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub light: BTreeMap<String, serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<Run>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<Held>,
     pub enter: String,
     pub exit: String,
     pub cut: f32,
@@ -420,8 +449,19 @@ impl Work<'_> {
         let end = self.scene.duration;
         let m = self.motions[&who.id].clone();
         let mut out = Vec::new();
+        for (deed, id) in &who.look.moves {
+            match self.entry(*id) {
+                Some(e) if e.supports(who.rig) => {}
+                Some(e) => {
+                    let what = format!("{} can't {deed} with '{}': it is made for {:?}", who.id, e.name, e.info.rigs);
+                    self.bad(what);
+                }
+                None => self.bad(format!("{} can't {deed} with {id}: it is not in the library; search for one first", who.id)),
+            }
+        }
+        // Their own way of doing it, or everybody's.
         let default = |w: &Work, what: &str| {
-            let id = library::default_id(what, who.rig);
+            let id = who.look.moves.get(what).copied().unwrap_or_else(|| library::default_id(what, who.rig));
             (id, w.entry(id).map_or(0.0, |e| e.info.duration))
         };
         let (idle, len) = default(self, "idle");
@@ -512,11 +552,12 @@ impl Work<'_> {
             }
             let running = path::length(&s.pts) / (s.t1 - s.t0) > RUN_FROM;
             let (id, len) = default(self, if running { "run" } else { "walk" });
-            let stride = match (who.rig, running) {
+            let own = who.look.moves.get(if running { "run" } else { "walk" }).and_then(|id| stride_speed(self.entry(*id)?));
+            let stride = own.unwrap_or(match (who.rig, running) {
                 (Rig::R6, _) => 14.5,
                 (_, true) => 12.8,
                 _ => 6.4,
-            };
+            });
             out.push(Play { id, t0: s.t0, t1: s.t1, speed: 1.0, looped: true, len, fi: 0.2, fo: 0.25, w: 1.0, pri: "Movement", upper: false, stride: Some(stride) });
         }
         out
@@ -527,14 +568,23 @@ impl Work<'_> {
             return Some(Aim::Actor { c: name.into() });
         }
         if let Some(m) = self.set.mark(name) {
-            return Some(Aim::Point { p: [m.at[0], 4.0, m.at[1]], yaw: m.yaw });
+            return Some(Aim::Point { p: [m.at[0], 4.0, m.at[1]], yaw: m.yaw, m: None });
         }
         if let Some(o) = self.scene.objects.iter().find(|o| o.id == name) {
+            if self.motions.contains_key(&o.on) {
+                return Some(Aim::Actor { c: o.on.clone() });
+            }
             let (c, _) = sets::bounds(&sets::object(o));
-            return Some(Aim::Point { p: c, yaw: o.yaw });
+            return Some(Aim::Point { p: c, yaw: o.yaw, m: Some(track::object_name(&self.scene.id, name)) });
+        }
+        if let Some((i, p)) = self.scene.props.iter().enumerate().find(|(_, p)| p.name() == name) {
+            if self.motions.contains_key(&p.on) {
+                return Some(Aim::Actor { c: p.on.clone() });
+            }
+            return Some(Aim::Point { p: [p.at[0], p.at[1] + 3.0 * p.size()[1].min(4.0), p.at[2]], yaw: p.yaw, m: Some(track::prop_name(&self.scene.id, i, p)) });
         }
         let marks = self.marks();
-        self.bad(format!("a camera looks at '{name}', which is nobody in the scene, none of its objects and none of its marks ({marks})"));
+        self.bad(format!("a camera looks at '{name}', which is nobody in the scene, none of its objects or models and none of its marks ({marks})"));
         None
     }
 
@@ -545,7 +595,7 @@ impl Work<'_> {
         if shots.is_empty() {
             if let Some(p) = self.scene.cast.first() {
                 self.notes.push(format!("scene '{}' has no cameras; it gets one wide shot", self.scene.id));
-                shots.push(Shot { start: 0.0, duration: end, kind: ShotKind::PushIn, subject: p.character.clone(), subject2: None, size: Size::Wide, angle: 25.0, height: 1.0, fov: 50.0, handheld: false, distance: 0.0 });
+                shots.push(Shot { duration: end, kind: ShotKind::PushIn, subject: p.character.clone(), size: Size::Wide, angle: 25.0, height: 1.0, ..Default::default() });
             }
         }
         let mut out = Vec::new();
@@ -580,7 +630,21 @@ impl Work<'_> {
                 Size::Wide => 20.0,
                 Size::Establishing => 36.0,
             };
-            out.push(Cam { t0, t1, kind: s.kind, a, b, dist, angle: s.angle, height: s.height, fov: if s.fov > 5.0 { s.fov.clamp(15.0, 100.0) } else { 50.0 }, hand: s.handheld });
+            let lens = |v: f32| if v > 0.0 { v.clamp(5.0, 110.0) } else { 50.0 };
+            let mut path = Vec::new();
+            if s.kind == ShotKind::Path {
+                let ok = s.path.len() >= 2 && s.path.windows(2).all(|p| p[0].time < p[1].time);
+                if !ok || s.path.iter().any(|p| p.at.iter().chain(p.look.iter().flatten()).any(|v| !v.is_finite() || v.abs() > 2000.0)) {
+                    self.bad(format!("the path shot at {:.1}s needs a 'path' of two or more stops, each later than the one before: {{\"time\": 0, \"at\": [x, y, z], \"look\": [x, y, z]}}", s.start));
+                    continue;
+                }
+                for p in &s.path {
+                    let mut stop = vec![p.time, p.at[0], p.at[1], p.at[2], lens(p.fov.unwrap_or(s.fov)), p.roll + s.roll];
+                    stop.extend(p.look.iter().flatten());
+                    path.push(stop);
+                }
+            }
+            out.push(Cam { t0, t1, kind: s.kind, a, b, dist, angle: s.angle, height: s.height, fov: lens(s.fov), hand: s.handheld, roll: s.roll, zoom: (s.zoom > 0.0).then(|| lens(s.zoom)), path });
         }
         out
     }
@@ -757,9 +821,40 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
             w.bad(format!("two objects are called '{}'", o.id));
         }
     }
-    for p in &scene.props {
+    let mut held = Vec::new();
+    let things = scene.objects.iter().map(|o| (o.id.as_str(), &o.on, &o.hold, track::object_name(&scene.id, &o.id), track::origin(o.at, o.yaw, o.tilt), o.sway));
+    let models = scene.props.iter().enumerate().map(|(i, p)| (p.name(), &p.on, &p.hold, track::prop_name(&scene.id, i, p), track::origin(p.at, p.yaw, p.tilt), 0.0));
+    for (id, on, hold, m, o, sway) in things.chain(models).filter(|t| !t.1.is_empty() || !t.2.is_empty()) {
+        if !w.motions.contains_key(on) {
+            w.bad(format!("'{id}' is on '{on}', who is not in this scene's cast"));
+        } else if !avatar::HOLDS.iter().any(|h| h.0 == hold) {
+            w.bad(format!("'{id}' has to say where {on} has it; 'hold' is one of: {}", avatar::holds()));
+        } else {
+            held.push(Held { m, who: on.clone(), hold: hold.clone(), o, sway: sway.clamp(0.0, 3.0) });
+        }
+    }
+    for (i, p) in scene.props.iter().enumerate() {
         if !project.models.iter().any(|m| m.id == p.model) {
             w.bad(format!("prop '{}' is not an imported model", p.model));
+        }
+        if p.size().iter().any(|v| !(0.01..=100.0).contains(v)) || p.at.iter().any(|v| !v.is_finite() || v.abs() > FAR) {
+            w.bad(format!("model '{}' is out of reach: keep it within {FAR} studs, at 0.01 to 100 times its size", p.name()));
+        }
+        if !p.id.is_empty() && scene.props[..i].iter().any(|q| q.name() == p.id) {
+            w.bad(format!("two models are called '{}'", p.id));
+        }
+    }
+    let (light, wrong) = light::all(project, &scene.light);
+    wrong.into_iter().for_each(|p| w.bad(p));
+    let mut tracks = Vec::new();
+    for (i, t) in scene.tracks.iter().enumerate() {
+        if scene.tracks[..i].iter().any(|o| o.id == t.id) {
+            w.bad(format!("'{}' is animated twice; put all its keys into one", t.id));
+            continue;
+        }
+        match track::compile(project, scene, &w.set, t) {
+            Ok(r) => tracks.push(r),
+            Err(e) => e.into_iter().for_each(|p| w.bad(p)),
         }
     }
     out.problems.append(&mut w.problems);
@@ -778,6 +873,9 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
         says,
         sfx,
         fx,
+        light,
+        tracks,
+        held,
         enter: scene.transition.enter.clone(),
         exit: scene.transition.exit.clone(),
         cut: scene.transition.seconds.clamp(0.0, 2.0).min(end / 3.0),
@@ -814,8 +912,8 @@ pub fn object_problems(project: &Project, o: &Object) -> Vec<String> {
     if o.parts.is_empty() || o.parts.len() > MOST_PARTS {
         out.push(format!("object '{id}' has {} parts; give it 1 to {MOST_PARTS}", o.parts.len()));
     }
-    if o.at.iter().any(|v| !v.is_finite() || v.abs() > FAR) || !(0.05..=20.0).contains(&o.scale) {
-        out.push(format!("object '{id}' is out of reach: keep it within {FAR} studs, with a scale of 0.05 to 20"));
+    if o.at.iter().any(|v| !v.is_finite() || v.abs() > FAR) || o.stretch.iter().any(|v| !(0.01..=100.0).contains(&(v * o.scale))) {
+        out.push(format!("object '{id}' is out of reach: keep it within {FAR} studs, at 0.01 to 100 times its size"));
     }
     out.extend(bricks_problems(project, &format!("object '{id}'"), &o.parts));
     out

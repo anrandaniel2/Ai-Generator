@@ -102,16 +102,27 @@ local function join(m)
 			root = root,
 			head = m:FindFirstChild("Head"),
 			animator = hum:FindFirstChildOfClass("Animator"),
-			stand = r15 and hum.HipHeight + root.Size.Y / 2 or 3,
+			-- (longer or shorter legs than its body came with)
+			stand = (r15 and hum.HipHeight + root.Size.Y / 2 or 3) + (m:GetAttribute("ReelLift") or 0),
 			sit = r15 and root.Size.Y / 2 + 0.42 * hum.HipHeight / 2 or 1.5,
 			r15 = r15,
 			tracks = {},
 			parts = {},
-			near = false,
+			cloth = {},
+			lamps = {},
+			extra = {},
+			size = 1,
+			hidden = 0,
 		}
+		local a = actors[m.Name]
+		a.tall, a.low = a.stand, a.sit
 		for _, p in m:GetDescendants() do
 			if p:IsA("BasePart") then
-				table.insert(actors[m.Name].parts, p)
+				table.insert(a.parts, p)
+			elseif p:IsA("Weld") and p:GetAttribute("sway") then
+				table.insert(a.cloth, { p, p.C0, p:GetAttribute("sway"), p:GetAttribute("deep") })
+			elseif p:IsA("Light") then
+				table.insert(a.lamps, { p, p.Brightness })
 			end
 		end
 	end
@@ -213,16 +224,60 @@ local function at_hand(actor, c)
 	return t, key
 end
 
+-- Cloth hangs, waves and flies behind whoever runs.
+local function swing(cloth, motion, t)
+	if #cloth == 0 then
+		return
+	end
+	local x, z = Lib.position(motion, t - 0.12)
+	local x2, z2 = Lib.position(motion, t + 0.12)
+	local speed = math.sqrt((x2 - x) ^ 2 + (z2 - z) ^ 2) / 0.24
+	for _, c in cloth do
+		c[1].C0 = c[2] * Lib.flutter(t, speed, c[3], c[4])
+	end
+end
+
 local held = nil
-local function pose(actor, a, t, x0)
+local function pose(actor, a, t, x0, run)
 	local px, pz = Lib.position(a.motion, t)
 	local turn = 0
 	if held and held.who == a.id then
 		px, pz, turn = px + held.by.X, pz + held.by.Z, math.rad(held.yaw)
 	end
 	local sit, seat = Lib.sitting(a.motion, t)
+	local at = CFrame.new(px + x0, 0, pz) * CFrame.Angles(0, Lib.facing(a.motion, t) + turn, 0)
+	local size, fade, glow = 1, 0, 1
+	local by, spin = Vector3.zero, CFrame.new()
+	if run then
+		local s
+		by, spin, s = Lib.moved(run, t)
+		size = math.clamp(s.X, 0.02, 50)
+		local moment = Lib.moment(run, t)
+		fade, glow = Lib.number(run, "fade", moment, 0), Lib.number(run, "glow", moment, 1)
+	end
+	if math.abs(size - actor.size) > 0.002 * actor.size then
+		if pcall(actor.model.ScaleTo, actor.model, size) then
+			actor.size = size
+			actor.stand, actor.sit = actor.tall * size, actor.low * size
+			for _, c in actor.cloth do
+				c[2] = c[2] - c[2].Position + c[2].Position * (size / (c[5] or 1))
+				c[5] = size
+			end
+		end
+	end
+	actor.fade = fade
+	for _, l in actor.lamps do
+		l[1].Brightness = l[2] * glow
+	end
 	local y = actor.stand + (seat + actor.sit - actor.stand) * sit
-	actor.root.CFrame = CFrame.new(px + x0, y, pz) * CFrame.Angles(0, Lib.facing(a.motion, t) + turn, 0)
+	at += Vector3.new(0, y, 0) + by
+	if run then
+		local pivot = Vector3.new(run.pv[1], run.pv[2], run.pv[3])
+		at = at * CFrame.new(pivot) * spin * CFrame.new(-pivot)
+	end
+	actor.root.CFrame = at
+	swing(actor.cloth, a.motion, t)
+	swing(actor.extra, a.motion, t)
 	local want = {}
 	for _, c in a.clips do
 		local tr, key = at_hand(actor, c)
@@ -563,6 +618,16 @@ local function age(puff, seconds)
 	end
 end
 
+-- The track that moves a whole thing or a character, if one does.
+local function moving(scene, model, who)
+	for _, r in scene.tracks or {} do
+		if model and r.m == model and not r.k or who and r.who == who then
+			return r
+		end
+	end
+	return nil
+end
+
 local function sparkle(scene, e, t, playing)
 	local r = rigs[e]
 	local late = e.t1 + (r and r.tail or 0)
@@ -585,12 +650,18 @@ local function sparkle(scene, e, t, playing)
 	local v = e.vfx
 	local base = CFrame.new(scene.x + e.p[1], v.y, e.p[2])
 	local still = true
-	if v.on then
+	if v.on and string.sub(v.on, 1, 5) == "prop:" then
+		local run = moving(scene, v.on)
+		if run then
+			base += (Lib.moved(run, t))
+			still = false
+		end
+	elseif v.on then
 		local actor = actors[v.on]
 		if actor then
 			local up = actor.stand or 3
 			local c = actor.root.CFrame
-			base = c + Vector3.new(0, v.y - up, 0)
+			base = c + Vector3.new(0, v.y * actor.size - up, 0)
 			still = false
 		end
 	end
@@ -718,12 +789,47 @@ local function anchor(scene, aim, t)
 				local tall = actor and actor.stand or 3
 				local sit, seat = Lib.sitting(a.motion, t)
 				local y = tall + ((seat + (actor and actor.sit or 1.5)) - tall) * sit
-				return Vector3.new(x + scene.x, y + 1.35 * tall / 3, z), Lib.facing(a.motion, t)
+				local run = moving(scene, nil, aim.c)
+				local by = run and Lib.moved(run, t) or Vector3.zero
+				return Vector3.new(x + scene.x, y + 1.35 * tall / 3, z) + by, Lib.facing(a.motion, t)
 			end
 		end
 	end
 	local p = aim.p or { 0, 4, 0 }
-	return Vector3.new(p[1] + scene.x, p[2], p[3]), math.rad(aim.yaw or 180)
+	local run = aim.m and moving(scene, aim.m)
+	local by = run and Lib.moved(run, t) or Vector3.zero
+	return Vector3.new(p[1] + scene.x, p[2], p[3]) + by, math.rad(aim.yaw or 180)
+end
+
+-- The camera's own way through some stops, smooth through the middle ones.
+local function flown(scene, s, t)
+	local list = s.path
+	local at = math.clamp(t - s.t0, list[1][1], list[#list][1])
+	local i = 1
+	while i < #list - 1 and at >= list[i + 1][1] do
+		i += 1
+	end
+	local a, b = list[i], list[i + 1]
+	local k = (at - a[1]) / math.max(b[1] - a[1], 1e-3)
+	local function place(n)
+		local p = list[math.clamp(n, 1, #list)]
+		return Vector3.new(p[2], p[3], p[4])
+	end
+	local pos
+	if #list == 2 then
+		k = Lib.smooth(k)
+		pos = place(1):Lerp(place(2), k)
+	else
+		local p0, p1, p2, p3 = place(i - 1), place(i), place(i + 1), place(i + 2)
+		pos = (p1 * 2 + (p2 - p0) * k + (p0 * 2 - p1 * 5 + p2 * 4 - p3) * k * k + (p1 * 3 - p0 - p2 * 3 + p3) * k * k * k) * 0.5
+	end
+	pos += Vector3.new(scene.x, 0, 0)
+	local whom = (anchor(scene, s.a, t))
+	local function aim(p)
+		return p[7] and Vector3.new(p[7] + scene.x, p[8], p[9]) or whom
+	end
+	local soft = Lib.smooth(k)
+	return pos, aim(a):Lerp(aim(b), soft), a[5] + (b[5] - a[5]) * soft, a[6] + (b[6] - a[6]) * soft
 end
 
 local function around(yaw, deg)
@@ -734,6 +840,11 @@ end
 -- Also returns how much of the distance asked for the walls leave.
 local function framed(scene, s, t, turn)
 	local k = Lib.smooth((t - s.t0) / math.max(s.t1 - s.t0, 0.01))
+	local shiver = s.hand and Vector3.new(math.noise(t * 0.9, 1), math.noise(t * 1.1, 2), math.noise(t * 0.8, 3)) * 0.22 or Vector3.zero
+	if s.path then
+		local pos, look, fov, roll = flown(scene, s, t)
+		return pos + shiver, look, fov, 1, roll
+	end
 	local moving = s.kind == "follow" or s.kind == "track"
 	local start, yaw = anchor(scene, s.a, s.t0)
 	local now, yawNow = anchor(scene, s.a, t)
@@ -808,10 +919,7 @@ local function framed(scene, s, t, turn)
 			pos = look + (hit.Position - look) * 0.94 - (pos - look).Unit * 0.4
 		end
 	end
-	if s.hand then
-		pos += Vector3.new(math.noise(t * 0.9, 1), math.noise(t * 1.1, 2), math.noise(t * 0.8, 3)) * 0.22
-	end
-	return pos, look, s.fov, room
+	return pos + shiver, look, s.zoom and s.fov + (s.zoom - s.fov) * k or s.fov, room, s.roll or 0
 end
 
 -- A shot with a wall in its way swings to the nearest side with room, and
@@ -848,9 +956,331 @@ local MOOD = {
 	dream = { 0.06, -0.04, 0.12, Color3.fromRGB(250, 232, 255) },
 	night = { -0.02, 0.1, -0.1, Color3.fromRGB(196, 212, 255) },
 }
+
+-- Light and sky. Each setting comes as a class, a property and a value
+-- (`light.rs`); what a scene changes goes back when the next one comes.
+local FRESH = {
+	BlurEffect = { Size = 0 },
+	SunRaysEffect = { Intensity = 0, Spread = 0.7 },
+	DepthOfFieldEffect = { FarIntensity = 0, NearIntensity = 0, FocusDistance = 20, InFocusRadius = 6 },
+	BloomEffect = { Intensity = 0 },
+	Clouds = { Cover = 0, Density = 0.7 },
+}
+local function lamp(class)
+	if class == "Lighting" then
+		return Lighting
+	end
+	local home = class == "Clouds" and workspace:FindFirstChildOfClass("Terrain") or Lighting
+	local x = home:FindFirstChildOfClass(class)
+	if not x then
+		x = Instance.new(class)
+		for k, v in FRESH[class] or {} do
+			x[k] = v
+		end
+		x.Parent = home
+	end
+	return x
+end
+local function typed(prop, v)
+	if type(v) == "table" and #v == 3 then
+		return Color3.fromRGB(v[1], v[2], v[3])
+	elseif prop == "SkyboxOrientation" then
+		return Vector3.new(0, v, 0)
+	end
+	return v
+end
+local usual = {}
+local function light(class, prop, v)
+	local x = lamp(class)
+	local key = class .. "." .. prop
+	if usual[key] == nil then
+		usual[key] = { x, prop, x[prop] }
+	end
+	if x[prop] ~= v then
+		x[prop] = v
+	end
+end
+local function setting(s)
+	if s[2] == "*" then
+		for prop, v in s[3] do
+			light(s[1], prop, v)
+		end
+	else
+		light(s[1], s[2], typed(s[2], s[3]))
+	end
+end
+local function shine(scene, run, t)
+	local at = Lib.moment(run, t)
+	run.was = run.was or {}
+	for name, list in run.ch do
+		local a, b, k = Lib.between(list, at)
+		local s = b or a or list[#list][3]
+		if not s then
+			continue
+		end
+		local class, prop = s[1], s[2]
+		if prop == "*" then
+			local now = k >= 0.5 and b or a
+			if now then
+				setting(now)
+			end
+			continue
+		end
+		if run.was[name] == nil then
+			run.was[name] = lamp(class)[prop]
+		end
+		local from = if a then typed(prop, a[3]) else run.was[name]
+		local to = if b then typed(prop, b[3]) else run.was[name]
+		local v = to
+		if type(from) == "number" then
+			-- (the hours only go forward: from 18 to 6 is a night)
+			if prop == "ClockTime" and to < from then
+				to += 24
+			end
+			v = from + (to - from) * k
+			if prop == "ClockTime" then
+				v %= 24
+			end
+		elseif typeof(from) == "Color3" or typeof(from) == "Vector3" then
+			v = from:Lerp(to, k)
+		elseif k < 1 then
+			v = from
+		end
+		light(class, prop, v)
+	end
+end
+
+-- Things that move -----------------------------------------------------------
+
+-- How a part is when no track touches it. Whoever else changes it (the film
+-- is being edited) changes that.
+local rests = setmetatable({}, { __mode = "k" })
+local function rest(p)
+	local r = rests[p]
+	if not r then
+		r = { cf = p.CFrame, size = p.Size, color = p.Color, fills = {}, lamps = {} }
+		for _, x in p:GetChildren() do
+			if x:IsA("SpecialMesh") and x.MeshType == Enum.MeshType.FileMesh then
+				r.fills[x] = x.Scale
+			elseif x:IsA("Light") then
+				r.lamps[x] = x.Brightness
+			end
+		end
+		rests[p] = r
+	else
+		if r.toCf and p.CFrame ~= r.toCf then
+			r.cf = p.CFrame
+		end
+		if r.toSize and p.Size ~= r.toSize then
+			r.size = p.Size
+		end
+		if r.toColor and p.Color ~= r.toColor then
+			r.color = p.Color
+		end
+	end
+	return r
+end
+local function settle()
+	for p, r in rests do
+		if p.Parent then
+			rest(p)
+			if r.toCf then
+				p.CFrame = r.cf
+			end
+			if r.toSize then
+				p.Size = r.size
+				for x, s in r.fills do
+					x.Scale = s
+				end
+			end
+			if r.toColor then
+				p.Color = r.color
+			end
+			for x, b in r.lamps do
+				x.Brightness = b
+			end
+			p.LocalTransparencyModifier = 0
+		end
+	end
+	table.clear(rests)
+end
+
+local worn = {}
+local function undress()
+	for _, w in worn do
+		for _, c in w.parts do
+			c.copy:Destroy()
+		end
+	end
+	table.clear(worn)
+	for _, a in actors do
+		table.clear(a.extra)
+	end
+end
+
+-- An object somebody has goes with them as a copy that is joined to them;
+-- the object itself stays where it is, unseen, for whoever edits it.
+local rack = Instance.new("Folder")
+rack.Name = "ReelWorn"
+rack.Parent = workspace
+local function carry(scene, h)
+	local actor = actors[h.who]
+	local from = workspace.Sets:FindFirstChild(h.m)
+	if not actor or not from then
+		return
+	end
+	local w = worn[h.m]
+	local stale = not w or w.actor ~= actor
+	if not stale then
+		for _, c in w.parts do
+			local p = c.from
+			if p.CFrame ~= c.cf or p.Size ~= c.size or p.Color ~= c.color or p.Material ~= c.material or p.MaterialVariant ~= c.variant then
+				stale = true
+				break
+			end
+		end
+	end
+	if stale then
+		if w then
+			for _, c in w.parts do
+				c.copy:Destroy()
+			end
+		end
+		w = { actor = actor, parts = {} }
+		worn[h.m] = w
+		table.clear(actor.extra)
+		local limb, on = Lib.hold(actor.model, h.hold)
+		if not limb then
+			return
+		end
+		local org = Lib.origin(h.o, scene.x)
+		w.base = on * Lib.origin(h.o, 0)
+		local most = 0.1
+		for _, p in from:GetDescendants() do
+			if p:IsA("BasePart") then
+				most = math.max(most, org:ToObjectSpace(p.CFrame).Position.Magnitude)
+			end
+		end
+		for _, p in from:GetDescendants() do
+			if p:IsA("BasePart") then
+				p.LocalTransparencyModifier = 1
+				local c = p:Clone()
+				for _, x in c:GetDescendants() do
+					if x:IsA("JointInstance") or x:IsA("WeldConstraint") or x:IsA("Constraint") then
+						x:Destroy()
+					end
+				end
+				c.LocalTransparencyModifier = 0
+				for _, x in c:GetChildren() do
+					if x:GetAttribute("on") ~= nil then
+						x.Enabled = x:GetAttribute("on")
+					end
+				end
+				for _, x in p:GetChildren() do
+					if x:IsA("Light") or x:IsA("SurfaceGui") then
+						x.Enabled = false
+					end
+				end
+				local rel = org:ToObjectSpace(p.CFrame)
+				local weld = Lib.wear(c, limb, w.base, rel)
+				c.Parent = rack
+				table.insert(w.parts, { from = p, copy = c, weld = weld, rel = rel, deep = rel.Position.Magnitude / most, cf = p.CFrame, size = p.Size, color = p.Color, material = p.Material, variant = p.MaterialVariant })
+			end
+		end
+	end
+	w.sway = h.sway or 0
+end
+
+-- Puts one part where its track has it: `org` is the thing's origin, and
+-- `join` its weld when somebody has it.
+local function place(p, r, rel, org, by, spin, size, pivot, weld)
+	local at = org * CFrame.new(pivot) * spin
+	local moved = CFrame.new((rel.Position - pivot) * size) * (rel - rel.Position)
+	if weld then
+		weld.C0, weld.C1 = at + by, moved:Inverse()
+	else
+		p.CFrame = at * moved + by
+		r.toCf = p.CFrame
+	end
+	if size ~= Vector3.one or r.toSize then
+		local more = Lib.grown(rel, size)
+		p.Size = r.size * more
+		r.toSize = p.Size
+		for x, s in r.fills do
+			x.Scale = s * more
+		end
+	end
+end
+
+local function act(scene, run, t)
+	local model = workspace.Sets:FindFirstChild(run.m)
+	if not model or held and held.model == run.m then
+		return
+	end
+	local at = Lib.moment(run, t)
+	local by, spin, size = Lib.moved(run, t)
+	local pivot = Vector3.new(run.pv[1], run.pv[2], run.pv[3])
+	local w = worn[run.m]
+	if not run.parts then
+		run.parts = {}
+		if w then
+			for _, c in w.parts do
+				if not run.k or c.from:GetAttribute("k") == run.k then
+					table.insert(run.parts, c)
+				end
+			end
+		else
+			for _, p in model:GetDescendants() do
+				if p:IsA("BasePart") and (not run.k or p:GetAttribute("k") == run.k) then
+					table.insert(run.parts, { copy = p })
+				end
+			end
+		end
+	end
+	local org = run.o and (w and w.base or Lib.origin(run.o, scene.x))
+	local shifts = run.ch.by or run.ch.turn or run.ch.scale
+	local fade, glow = Lib.number(run, "fade", at, 0), Lib.number(run, "glow", at, 1)
+	for _, c in run.parts do
+		local p = c.copy
+		if not p.Parent then
+			run.parts = nil
+			return
+		end
+		local r = rest(p)
+		if shifts then
+			if w then
+				local base = org or w.base * c.rel
+				place(p, r, org and c.rel or CFrame.new(), base, by, spin, size, pivot, c.weld)
+			else
+				place(p, r, org and org:ToObjectSpace(r.cf) or CFrame.new(), org or r.cf, by, spin, size, pivot)
+			end
+		end
+		if run.ch.color then
+			local a, b, k = Lib.between(run.ch.color, at)
+			local from = a and Color3.fromRGB(a[1], a[2], a[3]) or r.color
+			p.Color = from:Lerp(b and Color3.fromRGB(b[1], b[2], b[3]) or r.color, k)
+			r.toColor = p.Color
+		end
+		if run.ch.fade then
+			p.LocalTransparencyModifier = fade
+		end
+		for x, b in r.lamps do
+			x.Brightness = b * glow * (1 - fade)
+		end
+	end
+end
+
 local shown = nil
 local function enter(scene)
 	shown = scene
+	settle()
+	undress()
+	for _, r in scene.tracks or {} do
+		r.parts, r.was = nil, nil
+	end
+	for _, u in usual do
+		u[1][u[2]] = u[3]
+	end
 	for _, a in actors do
 		a.root.CFrame = CFrame.new(0, 3000, 0)
 	end
@@ -884,6 +1314,27 @@ local function enter(scene)
 	if g then
 		local m = MOOD[scene.mood] or MOOD.neutral
 		g.Brightness, g.Contrast, g.Saturation, g.TintColor = m[1], m[2], m[3], m[4]
+	end
+	for _, s in scene.light or {} do
+		setting(s)
+	end
+end
+
+-- What a shot is about is sharp when a scene blurs the rest, unless it says
+-- where to focus.
+local function focus(scene, far)
+	local l = scene.light or {}
+	local auto = l.blur_far or l.blur_near
+	local fixed = l.focus
+	for _, r in scene.tracks or {} do
+		auto = auto or r.ch.blur_far or r.ch.blur_near
+		fixed = fixed or r.ch.focus
+	end
+	if auto and not fixed then
+		light("DepthOfFieldEffect", "FocusDistance", far)
+		if not l.focus_range then
+			light("DepthOfFieldEffect", "InFocusRadius", math.max(3, far * 0.25))
+		end
 	end
 end
 
@@ -962,8 +1413,16 @@ function shared.ReelNudge(model, part, x, y, z, yaw, px, py, pz, gx, gy, gz, tim
 	end
 	local key = model .. "|" .. part
 	if not held or held.key ~= key then
-		held = { key = key, parts = {} }
+		held = { key = key, model = model, parts = {} }
 		local m = workspace.Sets:FindFirstChild(model)
+		-- (what a track has moved is held where it belongs)
+		for _, p in m and m:GetDescendants() or {} do
+			if p:IsA("BasePart") and rests[p] then
+				local r = rest(p)
+				p.CFrame, p.Size = r.cf, r.size
+				r.toCf, r.toSize = nil, nil
+			end
+		end
 		for _, p in m and m:GetDescendants() or {} do
 			if p:IsA("BasePart") and (part == "" or p:GetAttribute("k") == part) then
 				held.parts[p] = { at = p.CFrame, size = p.Size }
@@ -1094,7 +1553,27 @@ local function show(t, playing)
 	for _, a in scene.actors do
 		local actor = actors[a.id]
 		if actor then
-			pose(actor, a, lt, scene.x)
+			pose(actor, a, lt, scene.x, moving(scene, nil, a.id))
+		end
+	end
+	for _, h in scene.held or {} do
+		carry(scene, h)
+		local w = worn[h.m]
+		if w then
+			local moved = moving(scene, h.m)
+			for _, c in moved and {} or w.parts do
+				if w.sway > 0 and not c.swings and w.actor then
+					c.swings = true
+					table.insert(w.actor.extra, { c.weld, w.base, w.sway, c.deep })
+				end
+			end
+		end
+	end
+	for _, r in scene.tracks or {} do
+		if r.m then
+			act(scene, r, lt)
+		elseif not r.who then
+			shine(scene, r, lt)
 		end
 	end
 	local shot = scene.cams[1]
@@ -1104,8 +1583,9 @@ local function show(t, playing)
 		end
 	end
 	local pos, look, fov = Vector3.new(scene.x + 10, 8, 20), Vector3.new(scene.x, 3, 0), 50
+	local roll, _ = 0, nil
 	if shot then
-		pos, look, fov = view(scene, shot, lt)
+		pos, look, fov, _, roll = view(scene, shot, lt)
 	end
 	local free = workspace:GetAttribute("ReelCam")
 	if free then
@@ -1113,6 +1593,7 @@ local function show(t, playing)
 		pos = Vector3.new(tonumber(n[1]), tonumber(n[2]), tonumber(n[3]))
 		look = Vector3.new(tonumber(n[4]), tonumber(n[5]), tonumber(n[6]))
 		fov = tonumber(n[7])
+		roll = 0
 	end
 	gui.Enabled = not free
 	local shake, flash = effects(scene, lt, look, playing)
@@ -1126,17 +1607,26 @@ local function show(t, playing)
 		local wanted = shot and (shot.a.c == a.id or shot.b and shot.b.c == a.id)
 		if actor and actor.head then
 			local near = not free and not wanted and (actor.head.Position - pos).Magnitude < 5
-			if near ~= actor.near then
-				actor.near = near
+			local hidden = near and 1 or actor.fade or 0
+			if hidden ~= actor.hidden then
+				actor.hidden = hidden
 				for _, p in actor.parts do
-					p.LocalTransparencyModifier = near and 1 or 0
+					p.LocalTransparencyModifier = hidden
+				end
+				for _, w in worn do
+					for _, c in w.actor == actor and w.parts or {} do
+						c.copy.LocalTransparencyModifier = hidden
+					end
 				end
 			end
 		end
 	end
 	camera.CameraType = Enum.CameraType.Scriptable
 	camera.FieldOfView = fov
-	camera.CFrame = CFrame.lookAt(pos, look)
+	-- (straight up or down has no side that is up)
+	local down = (look - pos) * Vector3.new(1, 0, 1)
+	camera.CFrame = CFrame.lookAt(pos, look, down.Magnitude < 0.01 and Vector3.zAxis or Vector3.yAxis) * CFrame.Angles(0, 0, -math.rad(roll))
+	focus(scene, (look - pos).Magnitude)
 	camera.Focus = CFrame.new(look)
 	overlay(scene, lt, flash)
 	sounds(scene, lt, playing)

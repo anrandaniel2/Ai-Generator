@@ -19,6 +19,9 @@ pub fn check(project: &Project, lib: &Library) -> Report {
     if project.scenes.is_empty() {
         r.problems.push("the project has no scenes".into());
     }
+    for c in &project.characters {
+        r.problems.extend(crate::avatar::problems(project, c.rig, &c.look).into_iter().map(|p| format!("the look of {}: {p}", c.id)));
+    }
     for s in &project.scenes {
         if s.cast.is_empty() {
             r.notes.push(format!("scene '{}' has nobody in it", s.id));

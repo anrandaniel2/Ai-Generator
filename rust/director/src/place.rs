@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rbx_dom_weak::{
-    types::{CFrame, ContentId, Enum, Matrix3, Ref, Variant, Vector3},
+    types::{Attributes, CFrame, ContentId, Enum, Matrix3, Ref, Variant, Vector3},
     ustr, InstanceBuilder, WeakDom,
 };
 use serde_json::{json, Value};
@@ -17,7 +17,8 @@ use crate::{
     library::{default_id, AnimationEntry, Library},
     model::*,
     roblox::LOCAL_IDS,
-    sets::{self, mul3, yawed as yaw},
+    sets::{self, mul3},
+    track,
 };
 
 const SERVER: &str = include_str!("reel_server.luau");
@@ -50,6 +51,54 @@ fn shift(dom: &mut WeakDom, root: Ref, turn: Matrix3, by: Vector3, anchor: bool)
         }
         if anchor {
             i.properties.insert(anchored, Variant::Bool(true));
+        }
+    }
+}
+
+/// The number a part goes by, as the film's script finds it.
+pub(crate) fn keyed(key: &str) -> Attributes {
+    Attributes::new().with("k", key)
+}
+
+/// Makes everything under `root` larger or smaller about the origin.
+fn resize(dom: &mut WeakDom, root: Ref, k: [f32; 3]) {
+    if k == [1.0; 3] {
+        return;
+    }
+    let ids: Vec<Ref> = dom.descendants_of(root).map(|i| i.referent()).collect();
+    for id in ids {
+        let Some(i) = dom.get_by_ref(id) else { continue };
+        let vec3 = |i: &rbx_dom_weak::Instance, p: &str| match i.properties.get(&ustr(p)) {
+            Some(Variant::Vector3(v)) => Some([v.x, v.y, v.z]),
+            _ => None,
+        };
+        let turn = |i: &rbx_dom_weak::Instance| match i.properties.get(&ustr("CFrame")) {
+            Some(Variant::CFrame(c)) => Some(*c),
+            _ => None,
+        };
+        let v3 = |v: [f32; 3]| Variant::Vector3(Vector3::new(v[0], v[1], v[2]));
+        let times = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|n| a[n] * b[n]);
+        let mut set: Vec<(&str, Variant)> = Vec::new();
+        if let (Some(size), Some(c)) = (vec3(i, "Size"), turn(i)) {
+            let more = sets::grown(c.orientation, k);
+            set.push(("Size", v3(times(size, more).map(|v| v.max(0.001)))));
+            let p = times([c.position.x, c.position.y, c.position.z], k);
+            set.push(("CFrame", Variant::CFrame(CFrame::new(Vector3::new(p[0], p[1], p[2]), c.orientation))));
+        } else if let Some(part) = dom.get_by_ref(i.parent()).filter(|p| vec3(p, "Size").is_some()) {
+            // what sits in a part grows with it
+            let more = turn(part).map_or(k, |c| sets::grown(c.orientation, k));
+            if i.class == "SpecialMesh" && matches!(i.properties.get(&ustr("MeshType")), Some(Variant::Enum(e)) if e.to_u32() == 5) {
+                set.push(("Scale", v3(times(vec3(i, "Scale").unwrap_or([1.0; 3]), more))));
+            } else if let Some(c) = turn(i) {
+                let p = times([c.position.x, c.position.y, c.position.z], more);
+                set.push(("CFrame", Variant::CFrame(CFrame::new(Vector3::new(p[0], p[1], p[2]), c.orientation))));
+            } else if let Some(Variant::Float32(r)) = i.properties.get(&ustr("Range")) {
+                set.push(("Range", Variant::Float32(r * (k[0] * k[1] * k[2]).cbrt())));
+            }
+        }
+        let i = dom.get_by_ref_mut(id).unwrap();
+        for (p, v) in set {
+            i.properties.insert(ustr(p), v);
         }
     }
 }
@@ -88,6 +137,8 @@ fn skeleton(title: &str) -> (WeakDom, Ref, Ref) {
             service("Workspace")
                 .with_property("StreamingEnabled", false)
                 .with_child(InstanceBuilder::new("Camera").with_name("Camera"))
+                // (the sky's clouds belong to it)
+                .with_child(InstanceBuilder::new("Terrain").with_name("Terrain"))
                 .with_child(sets)
                 .with_child(InstanceBuilder::new("Folder").with_name("Actors")),
         )
@@ -113,6 +164,7 @@ pub(crate) fn stuff(project: &Project) -> Vec<Value> {
     project
         .textures
         .iter()
+        .filter(|t| !crate::textures::is_sky(t))
         .map(|t| {
             let map = |k: &str| t.maps.contains_key(k).then(|| format!("rbxassetid://{}", crate::textures::number(&t.id, k)));
             json!({ "id": t.id, "studs": t.studs, "color": map("color"), "normal": map("normal"), "rough": map("rough") })
@@ -147,7 +199,11 @@ fn built_as(p: &Placement) -> String {
 }
 
 fn figure(id: &str, face: u64, c: &Character) -> Value {
-    json!({ "id": id, "name": c.name, "rig": c.rig, "avatar": c.avatar, "scale": c.scale, "face": face })
+    let mut v = json!({ "id": id, "name": c.name, "rig": c.rig, "avatar": c.avatar, "scale": c.scale, "face": face });
+    if let Some(look) = crate::avatar::spec(c.rig, &c.look) {
+        v["look"] = look;
+    }
+    v
 }
 
 /// Everybody who is built for the film. Someone with another face in some
@@ -175,6 +231,10 @@ pub(crate) fn scene_json(project: &Project, s: &compile::Reel, x: f32) -> Value 
             }
         };
         v["actors"].as_array_mut().into_iter().flatten().for_each(|a| rename(&mut a["id"]));
+        for list in ["tracks", "held"] {
+            v.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten().filter_map(|t| t.get_mut("who")).for_each(|w| rename(w));
+        }
+        v["fx"].as_array_mut().into_iter().flatten().filter_map(|e| e.get_mut("vfx")?.get_mut("on")).for_each(|w| rename(w));
         for c in v["cams"].as_array_mut().into_iter().flatten() {
             for k in ["a", "b"] {
                 if let Some(at) = c.get_mut(k).and_then(|a| a.get_mut("c")) {
@@ -269,17 +329,19 @@ pub fn build(project: &Project, lib: &Library, dir: &Path) -> Result<Built, Stri
         shift(&mut dom, at, CFrame::identity().orientation, Vector3::new(x, 0.0, 0.0), true);
     }
     for (s, reel_scene) in compiled.scenes.iter().filter_map(|r| Some((project.scene(&r.id)?, r))) {
-        for p in &s.props {
+        for (i, p) in s.props.iter().enumerate() {
             let Some(m) = project.models.iter().find(|m| m.id == p.model) else { continue };
-            let holder = dom.insert(sets_ref, InstanceBuilder::new("Model").with_name(format!("prop:{}:{}", reel_scene.id, p.model)));
+            let holder = dom.insert(sets_ref, InstanceBuilder::new("Model").with_name(track::prop_name(&reel_scene.id, i, p)));
             import(&mut dom, holder, &dir.join(&m.file), false)?;
-            shift(&mut dom, holder, yaw(p.yaw), Vector3::new(p.at[0] + origins[&reel_scene.set], p.at[1], p.at[2]), p.anchored);
+            resize(&mut dom, holder, p.size());
+            shift(&mut dom, holder, sets::stance(p.yaw, p.tilt), Vector3::new(p.at[0] + origins[&reel_scene.set], p.at[1], p.at[2]), p.anchored || !p.on.is_empty());
         }
         for o in &s.objects {
-            let holder = dom.insert(sets_ref, InstanceBuilder::new("Model").with_name(format!("prop:{}:{}", reel_scene.id, o.id)));
+            let holder = dom.insert(sets_ref, InstanceBuilder::new("Model").with_name(track::object_name(&reel_scene.id, &o.id)));
             let folder = dom.insert(holder, InstanceBuilder::new("Folder").with_name("Parts"));
             for p in sets::object(o) {
-                dom.insert(folder, p.instance());
+                let key = p.key();
+                dom.insert(folder, p.instance().with_property("Attributes", keyed(&key)));
             }
             shift(&mut dom, holder, CFrame::identity().orientation, Vector3::new(origins[&reel_scene.set], 0.0, 0.0), true);
         }
@@ -373,6 +435,7 @@ pub fn preview(e: &AnimationEntry, rig: Rig, speed: f32, looped: bool, avatar: O
         scale: 1.0,
         voice: String::new(),
         pitch: 1.0,
+        look: Look::default(),
     };
     dom.insert(reel, text("Cast", json!([figure(&who.id, 0, &who)]).to_string()));
     let idle = default_id("idle", rig);
@@ -403,7 +466,7 @@ pub fn preview(e: &AnimationEntry, rig: Rig, speed: f32, looped: bool, avatar: O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{compile::tests::project, library::tests::library, roblox};
+    use crate::{compile::tests::project, library::tests::library, roblox, sets::yawed as yaw};
 
     #[test]
     fn a_film_is_a_readable_place() {
@@ -419,7 +482,9 @@ mod tests {
         p.scenes[0].animations[1].animation_id = own;
         p.animations.push(mine);
         p.models.push(ImportedModel { id: "thing".into(), name: "Thing".into(), file: "mine.rbxm".into(), asset_id: 0, environment: false });
-        p.scenes[0].props.push(Prop { model: "thing".into(), at: [1.0, 0.0, 1.0], yaw: 90.0, anchored: true });
+        p.scenes[0].props.push(Prop { model: "thing".into(), at: [1.0, 0.0, 1.0], yaw: 90.0, scale: 2.0, ..Default::default() });
+        p.scenes[0].objects.push(Object { on: who.clone(), hold: "right_hand".into(), at: [0.0; 3], ..crate::live::tests::cake() });
+        p.scenes[0].tracks.push(serde_json::from_value(json!({ "id": format!("character:{who}"), "keys": [{ "time": 2, "by": [0, 9, 0] }] })).unwrap());
         let b = build(&p, &library(), &dir).unwrap();
         assert!(b.compiled.problems.is_empty(), "{:?}", b.compiled.problems);
         let dom = clip::read_dom(&b.bytes).unwrap();
@@ -431,6 +496,8 @@ mod tests {
         let Some(Variant::String(s)) = find("001").properties.get(&ustr("Value")) else { panic!() };
         let v: Value = serde_json::from_str(s).unwrap();
         assert_eq!(v["actors"].as_array().unwrap().len(), 3);
+        assert_eq!((&v["tracks"][0]["who"], &v["held"][0]["who"]), (&json!(format!("{who}~77")), &json!(format!("{who}~77"))));
+        assert_eq!(find("prop:s1:thing#0").class, "Model");
         // the other face is another figure, in the scene and on the camera
         let Some(Variant::String(cast)) = find("Cast").properties.get(&ustr("Value")) else { panic!() };
         assert!(cast.contains(&format!("\"{who}~77\"")) && s.contains(&format!("\"id\":\"{who}~77\"")) && !s.contains(&format!("\"c\":\"{who}\"")), "{s}");
