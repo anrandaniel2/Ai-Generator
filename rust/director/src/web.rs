@@ -279,21 +279,22 @@ fn host(url: &str) -> &str {
     url.split("://").nth(1).unwrap_or("").split(['/', '?', '#']).next().unwrap_or("")
 }
 
-/// Whether an engine's answer is about the question. Some give callers they
-/// take for machines a page about something else entirely.
-fn related(q: &str, hits: &[Hit]) -> bool {
+/// Whether a result is about the question: it has half of its words. (Some
+/// engines give callers they take for machines a page about something else.)
+fn fits(q: &str, h: &Hit) -> bool {
     const COMMON: &[&str] = &["how", "what", "who", "why", "when", "where", "which", "the", "and", "for", "are", "was", "does", "did", "with", "from", "that", "this", "best", "top", "site"];
     let q = q.to_lowercase();
     // (a word's start is enough: "stage" is in "staging" too)
-    let words: Vec<&str> = q.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| w.len() > 2 && !COMMON.contains(w)).map(|w| &w[..w.len().min(4)]).collect();
-    if words.is_empty() || !q.is_ascii() {
-        return true;
-    }
-    let good = hits.iter().filter(|h| {
-        let all = format!("{} {} {}", h.title, h.text, h.url).to_lowercase();
-        words.iter().any(|w| all.contains(w))
-    });
-    good.count() * 2 >= hits.len()
+    let mut words: Vec<&str> = q.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| w.len() > 2 && !COMMON.contains(w)).map(|w| &w[..w.len().min(4)]).collect();
+    words.sort();
+    words.dedup();
+    let all = format!("{} {} {}", h.title, h.text, h.url.split(BRAVE).next().unwrap_or("")).to_lowercase();
+    !q.is_ascii() || words.iter().filter(|w| all.contains(**w)).count() >= words.len().div_ceil(2).min(3)
+}
+
+/// Whether most of an engine's answer is.
+fn related(q: &str, hits: &[Hit]) -> bool {
+    hits.iter().filter(|h| fits(q, h)).count() * 2 >= hits.len()
 }
 
 /// Their lists into one: what stands high in any of them first, three from
@@ -373,6 +374,11 @@ impl Browser {
             }
             let body = String::from_utf8_lossy(&r.body);
             let p = if kind.contains("html") { readable(&body) } else { (String::new(), body.into_owned()) };
+            // Brave's own page between a result and its site: it names the site.
+            if at.starts_with(BRAVE) && let Some(to) = p.1.split_once("is sending you to ").and_then(|t| t.1.split_whitespace().find(|w| w.starts_with("https://") || w.starts_with("http://"))) {
+                at = to.into();
+                continue;
+            }
             let mut m = self.memory.lock().unwrap_or_else(|e| e.into_inner());
             m.pages.retain(|p| p.0.elapsed() < Duration::from_secs(900));
             if m.pages.len() > 20 {
@@ -511,7 +517,9 @@ impl Browser {
                     // (a used-up key doesn't end the search)
                     _ => self.free(q, fresh).map_err(|e| format!("no search engine answered ({e}); try other words, or web_fetch a page you know"))?,
                 };
-                let h = merge(lists, count);
+                let mut h = merge(lists, 60);
+                h.sort_by_key(|h| !fits(q, h));
+                h.truncate(count);
                 let mut m = self.memory.lock().unwrap_or_else(|e| e.into_inner());
                 m.searches.retain(|s| s.0.elapsed() < Duration::from_secs(600));
                 m.searches.push((Instant::now(), known, h.clone()));
@@ -563,9 +571,10 @@ mod tests {
             match host(r.url) {
                 "html.duckduckgo.com" => html(r#"<div><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.org%2Fx%3Fb%3D1&amp;rut=2">A &amp; <b>B</b></a><a class="result__snippet" href="z">About <b>it</b></a></div>"#),
                 "www.bing.com" => html(r#"<li class="b_algo" data-id><h2 class=""><a target="_blank" href="https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=a1aHR0cHM6Ly9iLm9yZy8&amp;ntb=1">Bee</a></h2><div><p class="x">Buzz</p></div></li><li class="b_algo"><h2><a href="https://www.a.org/x/?b=1&amp;utm_source=q">Same</a></h2></li>"#),
-                "search.brave.com" => Err("timed out".into()),
+                "search.brave.com" if r.url.contains("/search") => Err("timed out".into()),
                 "www.google.com" => Ok(Response { status: 429, ..Default::default() }),
                 "a.org" => Ok(Response { status: 302, headers: vec![("location".into(), "/moved".into())], ..Default::default() }),
+                "search.brave.com" => html("<p>The link you followed is sending you to c.org: https://c.org/</p>"),
                 _ => html("<html><head><title>T &#39;1&#39;</title><style>p{}</style></head><body><h1>Head</h1><script>if (a<b) {}</script><p>One<br>two&nbsp;&lt;3</p><ul><li>x</li></ul></body></html>"),
             }
         }
@@ -584,7 +593,7 @@ mod tests {
     fn a_phone_page_and_a_decoy() {
         let h = parse("bing", r#"<li class="b_algo" data-id iid=1><link rel="stylesheet" href="/x.css"/><div><a class="tilk" href="https://tire.ca/x"><div>tire.ca</div></a></div><div class="b_algoheader"><a href="https://tire.ca/x" h="ID"><h2>Tires</h2></a></div><div><p class="b_lineclamp3">Bikes</p></div></li>"#);
         assert_eq!((h.len(), h[0].title.as_str(), h[0].url.as_str(), h[0].text.as_str()), (1, "Tires", "https://tire.ca/x", "Bikes"));
-        assert!(!related("how to stage a school play", &h) && related("bike shops", &h) && related("\u{5b66}\u{6821}", &h) && related("how to", &h));
+        assert!(!related("how to stage a school play", &h) && !related("mountain bikes in Laval", &h) && related("bike shops", &h) && related("\u{5b66}\u{6821}", &h) && related("how to", &h));
     }
 
     #[test]
@@ -599,6 +608,7 @@ mod tests {
         let p = b.fetch("https://c.org/", 0, 5000, "").unwrap();
         assert_eq!((p["title"].as_str(), p["text"].as_str()), (Some("T '1'"), Some("## Head\nOne\ntwo <3\n- x")));
         assert!(b.fetch("https://c.org/", 0, 5000, "TWO").unwrap()["text"].as_str().unwrap().contains("two"));
+        assert!(b.fetch("https://search.brave.com/go/v1/x", 0, 5000, "").unwrap()["text"].as_str().unwrap().starts_with("## Head"));
         assert!(b.fetch("https://c.org/", 0, 5000, "zebra").is_err());
         assert!(b.fetch("https://a.org/x", 0, 5000, "").unwrap_err().contains("circles"));
     }
