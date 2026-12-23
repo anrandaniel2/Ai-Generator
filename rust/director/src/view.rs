@@ -1610,14 +1610,14 @@ mod tests {
         let mut p = project();
         cake(&mut p);
         let o = &mut p.scenes[0].objects[0];
-        (o.yaw, o.scale) = (90.0, 2.0);
+        (o.at, o.yaw, o.scale) = ([-8.0, 0.0, -9.0], 90.0, 2.0);
         o.parts.push(serde_json::from_value(json!({ "shape": "cylinder", "at": [0, 3, 0], "size": [1, 2, 1] })).unwrap());
         let mut v = look(&p);
         v.focus("object:cake");
         for _ in 0..200 {
             v.step(0.03, v.time, WIDE);
         }
-        let at = on_screen(&v, [18.0, 2.0, 14.0]);
+        let at = on_screen(&v, [-6.1, 3.0, -7.1]);
         let tap = |v: &mut View| {
             v.touch("down", at, WIDE);
             v.touch("up", at, WIDE);
@@ -1643,7 +1643,7 @@ mod tests {
         let b = &p.scenes[0].objects[0].parts[0];
         assert!((b.size[2] - 3.0).abs() < 0.2 && b.size[0] == 2.0, "{b:?}");
         let q = &sets::object(&p.scenes[0].objects[0])[0];
-        assert!((q.c[0] - 19.0).abs() < 0.2 && (q.c[2] - 14.0).abs() < 0.05, "the other side stays: {:?}", q.c);
+        assert!((q.c[0] + 7.0).abs() < 0.2 && (q.c[2] + 9.0).abs() < 0.05, "the other side stays: {:?}", q.c);
         // a cylinder is as tall as it says
         let tall = Edit { size: Some([8.0, 2.0, 2.0]), ..Default::default() };
         change(&mut p, &library(), "s1", "brick:cake#1", 0.0, &tall).unwrap();
