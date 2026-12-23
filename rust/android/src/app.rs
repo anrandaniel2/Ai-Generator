@@ -1050,9 +1050,8 @@ impl App {
                 if !b.compiled.problems.is_empty() {
                     return Err(b.compiled.problems.join("\n"));
                 }
-                let missing = reel_stage::supply(&b.compiled, &dir);
-                let (sound, mut lost) = mix::mix(&b.compiled, mix::fetch);
-                lost.extend(missing);
+                reel_stage::supply(&b.compiled, &dir);
+                let (sound, lost) = mix::mix(&b.compiled, |u| mix::fetch(&dir, u));
                 let pcm = self.cache.join("export.pcm");
                 save(&pcm, &mix::pcm(&sound))?;
                 self.live_off()?.export_start(b.bytes, size, fps)?;

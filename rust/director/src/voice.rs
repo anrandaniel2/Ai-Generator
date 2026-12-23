@@ -65,7 +65,7 @@ impl Take {
     }
 }
 
-const HERE: &str = "rbxtemp://rustudio/reel/say/";
+const HERE: &str = "rbxasset://reel/say/";
 
 fn file(dir: &Path, id: &str) -> PathBuf {
     dir.join("voices").join(format!("{id}.wav"))
@@ -401,7 +401,7 @@ pub mod tests {
         assert!(said[1].contains("EN-US.Mia.Sad"), "the nearest tone it has");
         let b = recorded(&dir, &take("sad", 1.0).uri()).unwrap().unwrap();
         assert!(pcm(&b).unwrap().chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).max().unwrap() > 6000, "brought up to level");
-        assert!(recorded(&dir, "rbxtemp://rustudio/reel/say/../../x").is_none());
+        assert!(recorded(&dir, "rbxasset://reel/say/../../x").is_none());
         assert!(v.record(&dir, &Take { voice: "EN-US.Aria".into(), ..take("", 1.0) }).unwrap_err().contains("EN-US.Aria"));
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -182,7 +182,7 @@ pub fn search(text: &str, kind: &str, shortest: f32, longest: f32, limit: usize)
     out
 }
 
-const HERE: &str = "rbxtemp://rustudio/reel/lib/";
+const HERE: &str = "rbxasset://reel/lib/";
 
 /// What the engine knows it by.
 pub fn uri(key: &str) -> String {

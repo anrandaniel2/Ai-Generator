@@ -102,8 +102,14 @@ pub fn pcm(samples: &[f32]) -> Vec<u8> {
 }
 
 /// Bytes of a sound, from this app, the engine's content or Roblox.
-pub fn fetch(uri: &str) -> Result<Vec<u8>, String> {
-    crate::register_sounds();
+/// `dir` is the project's folder.
+pub fn fetch(dir: &std::path::Path, uri: &str) -> Result<Vec<u8>, String> {
+    if let Some(wav) = uri.strip_prefix("rbxasset://reel/").and_then(reel_director::sfx::wav) {
+        return Ok(wav);
+    }
+    if let Some(r) = reel_director::tunes::supply(&reel_director::net::Web::default(), dir, uri) {
+        return r;
+    }
     rustudio_core::assets::content_blocking(uri).map(|b| b.to_vec())
 }
 

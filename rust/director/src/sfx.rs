@@ -1,6 +1,6 @@
 //! Sound effects made here. Most sound effects on Roblox can't be read
 //! without a sign-in, so the everyday ones are synthesised, and handed to the
-//! engine under `rbxtemp://` ids.
+//! engine as files of its content folder.
 
 use std::f32::consts::TAU;
 
@@ -27,7 +27,7 @@ pub const SOUNDS: &[(&str, &str, &str)] = &[
 ];
 
 pub fn uri(key: &str) -> String {
-    format!("rbxtemp://rustudio/reel/{key}")
+    format!("rbxasset://reel/{key}")
 }
 
 pub fn entries() -> Vec<SoundEntry> {

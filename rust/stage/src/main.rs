@@ -119,7 +119,7 @@ fn main() {
             let (size, fps) = picture(&p);
             let b = build(&p, &dir);
             reel_stage::supply(&b.compiled, &dir);
-            let (sound, lost) = mix::mix(&b.compiled, mix::fetch);
+            let (sound, lost) = mix::mix(&b.compiled, |u| mix::fetch(&dir, u));
             for l in lost {
                 eprintln!("no sound: {l}");
             }
