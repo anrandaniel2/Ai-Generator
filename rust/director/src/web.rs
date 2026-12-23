@@ -151,7 +151,7 @@ fn line(s: &str) -> String {
 
 /// Text without its tags, on one line.
 fn plain(html: &str) -> String {
-    line(&readable(html).1)
+    line(&readable(html).1).trim_start_matches("## ").to_string()
 }
 
 /// What stands within an element that starts with `open`.

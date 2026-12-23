@@ -19,14 +19,6 @@ jobs:
         with: { submodules: true }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: rust, key: director }
-      - name: look
-        run: |
-          A='Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
-          Q=how+to+stage+a+school+play
-          g() { curl -sSL --compressed -m 25 -A "$A" -H 'Accept: text/html' -H 'Accept-Language: en-US,en;q=0.9' -o "$1.html" -w "$1 %{http_code} %{size_download}\n" "$2" || true; }
-          { g brave "https://search.brave.com/search?q=$Q"; g ddg "https://html.duckduckgo.com/html/?q=$Q"; sleep 5; A='Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'; g brave2 "https://search.brave.com/search?q=$Q&source=web"; g ddg2 "https://html.duckduckgo.com/html/?q=$Q"; } | tee look.txt
-          bash tools/ci-report.sh look look.txt *.html
-        env: { GH_TOKEN: "${{ github.token }}" }
       - name: test
         run: cd rust && cargo test -p reel-director 2>&1 | tee ../out.txt; exit ${PIPESTATUS[0]}
       - if: always()
@@ -40,6 +32,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }
+      - name: look
+        run: |
+          A='Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+          Q=how+to+stage+a+school+play
+          g() { curl -sSL --compressed -m 25 -A "$A" -H 'Accept: text/html' -H 'Accept-Language: en-US,en;q=0.9' -o "$1.html" -w "$1 %{http_code} %{size_download}\n" "$2" || true; }
+          g brave "https://search.brave.com/search?q=$Q" | tee look.txt
+          bash tools/ci-report.sh look-film look.txt *.html
+        env: { GH_TOKEN: "${{ github.token }}" }
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libasound2-dev libudev-dev mesa-vulkan-drivers ffmpeg >/dev/null
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: rust, key: stage }
@@ -86,6 +86,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: look
+        run: |
+          A='Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+          Q=how+to+stage+a+school+play
+          g() { curl -sSL --compressed -m 25 -A "$A" -H 'Accept: text/html' -H 'Accept-Language: en-US,en;q=0.9' -o "$1.html" -w "$1 %{http_code} %{size_download}\n" "$2" || true; }
+          g brave "https://search.brave.com/search?q=$Q" | tee look.txt
+          bash tools/ci-report.sh look-kotlin look.txt *.html
+        env: { GH_TOKEN: "${{ github.token }}" }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
