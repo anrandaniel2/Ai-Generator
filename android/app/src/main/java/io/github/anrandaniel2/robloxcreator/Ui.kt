@@ -68,12 +68,12 @@ fun CreatorTheme(look: JSONObject?, content: @Composable () -> Unit) {
         "system" -> ThemeMode.SYSTEM
         else -> ThemeMode.AMOLED
     }
-    val palette = look?.text("palette") ?: "FOREST"
+    val palette = look?.text("palette") ?: "BLUE"
     AetherTheme(
         themeMode = mode,
         dynamicColor = palette == "wallpaper",
         progressBarStyle = if (look?.optBoolean("wavy", true) != false) ProgressBarStyle.SQUIGGLY else ProgressBarStyle.FLAT,
-        colorPalette = ThemePalette.entries.firstOrNull { it.name == palette } ?: ThemePalette.FOREST,
+        colorPalette = ThemePalette.entries.firstOrNull { it.name == palette } ?: ThemePalette.BLUE,
         content = content,
     )
 }

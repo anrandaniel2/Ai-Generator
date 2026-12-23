@@ -1,7 +1,8 @@
 #!/bin/bash
-# Uses the app on a running emulator: opens the demo, plays it, looks at every
-# screen, and exports a short film. Pictures and logs go to emu/.
-#   ci-emulator.sh APK
+# Uses the app on a running emulator: opens a test film, plays it, looks at
+# every screen, and exports a short film. Pictures and logs go to emu/. The
+# release build is put over it at the end, and must start with the same films.
+#   ci-emulator.sh DEBUG_APK RELEASE_APK
 app=io.github.anrandaniel2.robloxcreator
 mkdir -p emu; exec > >(tee emu.txt) 2>&1
 n=0
@@ -27,13 +28,15 @@ alive() { adb shell pidof $app >/dev/null && echo "alive after $1" || { echo "CR
 adb logcat -c
 adb install -r "$1" || exit 1
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS
+adb push tools/test-film.json /data/local/tmp/film.json
+adb shell "run-as $app sh -c 'mkdir -p files/projects/test-film; cat /data/local/tmp/film.json > files/projects/test-film/project.json'"
 adb shell input keyevent 3; sleep 2; adb shell input swipe 500 1700 500 500 300; sleep 3; shot launcher; adb shell input keyevent 3
 adb shell am start -W -n $app/.MainActivity
 sleep 12; shot start; alive start
 gone "Downloading Roblox" 200; sleep 5; shot home; alive setup
 tap "Something in the forest" 2; shot starter
 tap "Open the sidebar" 2; shot sidebar
-tap "The Empty Seat" 4; shot story; alive story
+tap "Test film" 4; shot story; alive story
 tap "Rustudio" 4; gone "Setting up the film" 40; sleep 25; shot live; alive live
 size=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); w=${size%x*}; h=${size#*x}
 adb shell input swipe $((w * 7 / 10)) $((h / 2)) $((w * 4 / 10)) $((h / 2)) 600; sleep 4; shot live-turned
@@ -52,7 +55,7 @@ tap "Film" 5; shot film; alive film
 tap "Play the film" 5; gone "Building the set" 60; sleep 10; shot playing
 sleep 15; shot playing2; alive playing
 tap "Pause" 2
-tap "2. The empty seat" 8; shot scene2; tap "crowd laugh" 3 && { shot sound-sheet; tap "Change" 4; shot sound-search; adb shell input keyevent 4; sleep 2; }; tap "static, door" 2; shot shot-sheet; adb shell input keyevent 4; sleep 2
+tap "2. The classroom" 8; shot scene2; tap "crowd laugh" 3 && { shot sound-sheet; tap "Change" 4; shot sound-search; adb shell input keyevent 4; sleep 2; }; tap "static, door" 2; shot shot-sheet; adb shell input keyevent 4; sleep 2
 tap "More" 2; shot more; tap "Cast" 3; shot cast; tap "Leo" 12; gone "Dressing" 30; sleep 8; shot character; alive character; adb shell input keyevent 4; sleep 2
 tap "More" 2; tap "Animations" 3; shot animations; tap "dancing" 2; tap "Air Dance" 15; gone "Loading the animation" 30; sleep 6; shot preview; alive preview; adb shell input keyevent 4; sleep 2
 adb shell input keyevent 4; sleep 2
@@ -81,7 +84,7 @@ adb shell am force-stop $app; sleep 2
 # A three second film, exported for real.
 python3 - > short.json <<'P'
 import json
-d = json.load(open("library/demo.json"))
+d = json.load(open("tools/test-film.json"))
 leo = [c for c in d["characters"] if c["id"] == "leo"]
 json.dump(dict(title="Short", story="", characters=leo, scenes=[dict(
     id="one", title="One", environment="studio", duration=3, mood="neutral",
@@ -113,7 +116,7 @@ direct() {
   adb shell am start -W -n $app/.MainActivity; sleep 20
   tap "Something in the forest" 2; tap "Make the film" 1
 }
-direct black FOREST
+direct black BLUE
 for i in 1 2 3; do shot directing; sleep 4; done
 tap "Rustudio" 1; for i in 1 2 3 4 5; do shot directing-live; sleep 4; done
 tap "Story" 1; shot directing-story
@@ -128,7 +131,7 @@ for i in 1 2; do shot directing-end; sleep 5; done; alive directing
 tap "one" 4; shot models; adb shell input keyevent 4; sleep 2
 
 adb shell wm size 2560x1600; adb shell wm density 280; sleep 6
-direct light OCEAN
+direct light ROSE
 tap "Rustudio" 1; for i in $(seq 45); do [ $((i % 5)) = 1 ] && shot tablet-directing; [ -n "$(where "Allow")" ] && break; sleep 3; done; shot tablet-approval
 tap "Allow" 3; for i in 1 2 3; do shot tablet-end; sleep 7; done; alive tablet-directing
 tap "Film" 12; shot tablet-upright; alive upright
@@ -140,5 +143,8 @@ for k in window_animation transition_animation animator_duration; do adb shell s
 adb shell am force-stop $app; sleep 1; adb shell am start -W -n $app/.MainActivity; sleep 20
 at=$(where "Open the sidebar"); (sleep 2; adb shell input tap $at; sleep 3; adb shell input keyevent 4) &
 adb shell screenrecord --time-limit 8 /sdcard/m.mp4; adb exec-out cat /sdcard/m.mp4 > emu/moving.mp4
+
+# What people get: the release build, over the other one.
+adb install -r "$2" && { adb shell am start -W -n $app/.MainActivity; sleep 25; shot release; alive release; tap "Open the sidebar" 2; tap "Test film" 4; tap "Rustudio" 4; gone "Setting up the film" 40; sleep 20; shot release-live; alive release-live; adb shell run-as $app true 2>&1 | head -1; }
 echo "--- log"
 adb logcat -d | grep -iE "rustudio|reel|panick|FATAL|AndroidRuntime|DEBUG  *:" | grep -vE "legacy textures|WindowManager|ImeTracker|ziparchive|Downlevel" | tail -40 | cut -c1-260

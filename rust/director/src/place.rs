@@ -421,7 +421,7 @@ pub fn preview_vfx(v: &Vfx) -> Result<Vec<u8>, String> {
 
 /// A place with one figure performing one animation, for the browser. R6 and
 /// R15 stand side by side when the clip supports both.
-pub fn preview(e: &AnimationEntry, rig: Rig, speed: f32, looped: bool, avatar: Option<Avatar>, dir: &Path) -> Result<Vec<u8>, String> {
+pub fn preview(e: &AnimationEntry, rig: Rig, speed: f32, looped: bool, avatar: Option<Avatar>, look: Look, dir: &Path) -> Result<Vec<u8>, String> {
     let (mut dom, reel, sets_ref) = skeleton("Preview");
     let at = dom.insert(sets_ref, InstanceBuilder::new("Model").with_name("studio"));
     for b in sets::build("studio").unwrap().model() {
@@ -435,7 +435,7 @@ pub fn preview(e: &AnimationEntry, rig: Rig, speed: f32, looped: bool, avatar: O
         scale: 1.0,
         voice: String::new(),
         pitch: 1.0,
-        look: Look::default(),
+        look,
     };
     dom.insert(reel, text("Cast", json!([figure(&who.id, 0, &who)]).to_string()));
     let idle = default_id("idle", rig);
@@ -516,7 +516,7 @@ mod tests {
     fn previews_build_for_both_rigs() {
         let l = library();
         for (id, rig) in [(10714350889, Rig::R15), (129423131, Rig::R6)] {
-            let b = preview(l.get(id).unwrap(), rig, 1.5, true, None, Path::new(".")).unwrap();
+            let b = preview(l.get(id).unwrap(), rig, 1.5, true, None, Look::default(), Path::new(".")).unwrap();
             assert!(clip::read_dom(&b).is_ok());
         }
     }

@@ -26,10 +26,52 @@ def tool(tool_name, **args):
     return json.loads(text) if text.startswith("{") else {}
 
 
+# A character out of the catalogue, one shaped by hand, and what they do.
+tool("create_character", id="leo", name="Leo", shirt=607785314, pants=398633812)
+tool("create_character", id="gor", name="Gor", shirt=607785314, skin=[96, 150, 90])
+tool("preview_character", character="leo")
+hats = tool("search_catalog", query="knight helmet", kind="hat", limit=6)
+capes = tool("search_catalog", query="red cape", kind="back", limit=6)
+bodies = tool("search_catalog", query="knight", kind="body", limit=4)
+wear = [dict(id=1365767)] + [dict(id=c["id"]) for c in capes.get("results", [])[:1]]
+tool("preview_character", character="leo", **{"try": dict(wear=wear, make=[dict(ready="wings"), dict(ready="halo")])})
+if bodies.get("results"):
+    tool("preview_character", character="leo", **{"try": dict(bundles=[bodies["results"][0]["id"]])})
+tool("dress_character", character="leo", wear=[dict(id=1365767)], make=[dict(ready="cape", color=[176, 24, 36]), dict(ready="belt"), dict(ready="sword"), dict(ready="shield")])
+tool("preview_character", character="leo", animation_id=507777826)
+tool("shape_character", character="gor", scale=2.6, shape=dict(arms=[1.7, 1.15, 1.7], hands=1.5, torso=[1.35, 1.1, 1.3], legs=[1.2, .8, 1.2], head=.8), colors=dict(torso=[92, 64, 40], legs=[70, 50, 34]), materials=dict(arms="Slate", head="Slate"))
+tool("dress_character", character="gor", make=[dict(ready="horns"), dict(id="club", hold="right_hand", tilt=[90, 0], parts=[dict(shape="cylinder", at=[0, 1.4, 0], size=[.5, 4, .5], color=[92, 64, 40], material="Wood"), dict(shape="ball", at=[0, 3.4, 0], size=[1.3, 1.6, 1.3], color=[92, 64, 40], material="Wood")])])
+tool("preview_character", character="gor")
+tool("shape_character", character="gor", glow=[80, 160, 255], transparency=.5)
+tool("preview_character", character="gor")
+tool("shape_character", character="gor", glow=None, transparency=0)
+tool("preview_object", ready="well")
+skies = tool("search_skies", query="sunset clouds", limit=4)
+sky = (skies.get("results") or [{}])[0].get("sky", "?")
+tool("create_map", id="moor", name="Moor", size=[160, 160], clock=17.5, ground=dict(color=[96, 124, 74], material="Grass"),
+     scenery=[dict(kind="tower", at=[-26, -46]), dict(kind="tower", at=[26, -46]), dict(kind="pine", count=30, area=[-110, -90, -50, 90]), dict(kind="pine", count=30, area=[50, -90, 110, 90]), dict(kind="grass_tuft", count=60, area=[-50, -30, 50, 60])],
+     marks=[dict(name="gate", at=[0, -30], yaw=180), dict(name="field", at=[0, 14], yaw=0)])
+tool("write_scene", id="duel", title="The duel", environment="moor", duration=12, cast=[dict(character="leo", at="field", facing="gor"), dict(character="gor", at="gate", facing="leo")],
+     moves=[dict(character="gor", start=0, duration=6, to=[0, -8]), dict(character="leo", start=7, to=[-10, 18])],
+     cameras=[dict(start=0, duration=4, kind="path", subject="gor", path=[dict(time=0, at=[-34, 5, 30], fov=60), dict(time=2, at=[-20, 12, 18], fov=50, roll=6), dict(time=4, at=[-9, 5, 22], fov=42)]),
+              dict(start=4, duration=4, kind="static", subject="leo", size="full", angle=150, zoom=30), dict(start=8, duration=4, kind="follow", subject="leo", size="full", angle=60)])
+tool("import_sky", sky=sky, scene="duel")
+tool("set_light", scene="duel", clock=17.6, settings=dict(fog=.42, fog_color=[214, 160, 120], rays=.15, contrast=.12, blur_far=.35))
+tool("build_object", scene="duel", id="gem", at=[8, 5, 4], scale=1.5, solid=False, parts=[dict(shape="ball", at=[0, 0, 0], size=[1.4, 2.4, 1.4], color=[80, 220, 255], material="Neon", light=20), dict(at=[0, 0, 0], size=[3.4, .15, 3.4], color=[240, 240, 255], material="Glass", transparency=.4)])
+tool("build_object", scene="duel", id="tree", ready="tree", at=[20, 0, 6], stretch=[.8, 1.8, .8])
+tool("edit_object", scene="duel", id="tree", scale=.7, tilt=[0, 8])
+tool("animate", scene="duel", id="object:gem", repeat="loop", keys=[dict(time=0, by=[0, 0, 0], turn=[0, 0, 0]), dict(time=2, by=[0, 2, 0], turn=[0, 180, 0]), dict(time=4, by=[0, 0, 0], turn=[0, 360, 0])])
+tool("animate", scene="duel", id="object:tree", keys=[dict(time=6, scale=.05), dict(time=8, scale=1.3, ease="elastic")])
+tool("animate", scene="duel", id="light", keys=[dict(time=6, light=dict(fog=.42)), dict(time=12, light=dict(clock=20, fog=.6, fog_color=[60, 60, 110]))])
+tool("animate", scene="duel", id="character:gor", keys=[dict(time=8, scale=1), dict(time=11, scale=.4, by=[0, 0, 2])])
+tool("capture_preview", scene="duel", times=[.3, 2, 3.8, 5, 7, 7.6, 9, 10.5, 11.8])
+tool("capture_preview", scene="duel", time=9.5)
+tool("inspect_scene", scene="duel")
+tool("check")
+
 song = tool("search_sounds", query="sad piano", kind="music", limit=5)
 door = tool("search_sounds", query="door creak", kind="effect", limit=5)
 rain = tool("search_sounds", query="rain", kind="ambience", limit=3)
-tool("create_character", id="leo", name="Leo", shirt=607785314, pants=398633812)
 tool("create_character", id="mia", name="Mia", shirt=607785314)
 still = {"left_arm": [0, 8, 0], "right_arm": [165, 15, 0]}
 wave = tool("create_animation", name="Big wave", about="greeting", loop=True, duration=1.6, keyframes=[

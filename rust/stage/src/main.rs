@@ -232,7 +232,7 @@ fn main() {
             let lib = library();
             let rig = if args.get(3).is_some_and(|r| r == "R6") { Rig::R6 } else { Rig::R15 };
             let e = lib.get(arg(1).parse().unwrap_or(0)).cloned().unwrap_or_else(|| die("not in the library"));
-            let place = place::preview(&e, rig, 1.0, true, None, Path::new(".")).unwrap_or_else(|e| die(e));
+            let place = place::preview(&e, rig, 1.0, true, None, Default::default(), Path::new(".")).unwrap_or_else(|e| die(e));
             let mut s = stage([480, 480], &place, fps);
             std::fs::create_dir_all(arg(2)).unwrap_or_else(|e| die(e));
             for i in 0..4 {

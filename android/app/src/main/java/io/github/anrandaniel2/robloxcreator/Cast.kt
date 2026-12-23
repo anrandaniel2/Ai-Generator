@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -84,10 +85,11 @@ private fun Person(s: Studio, index: Int, onClose: () -> Unit) {
     fun change(f: (JSONObject) -> Unit) = s.edit { f(it.list("characters")[index]) }
     fun wear(f: (JSONObject) -> Unit) = change { f(it.getJSONObject("avatar")) }
     val ready = s.phase in listOf("idle", "ready")
-    LaunchedEffect(a.toString(), c.text("rig"), ready) {
+    val look = c.optJSONObject("look")
+    LaunchedEffect(a.toString(), look?.toString(), c.text("rig"), ready) {
         // (stands in Roblox's own idle, as it would in a game)
         // (opening one makes the engine busy for a while: not again for that)
-        if (ready && s.shown != "look ${c.text("rig")} $a") s.look(if (c.text("rig") == "R6") 180435571 else 507766388, c.text("rig"), a)
+        if (ready && s.shown != "look ${c.text("rig")} $a $look") s.look(if (c.text("rig") == "R6") 180435571 else 507766388, c.text("rig"), a, look)
     }
     Sheet(onClose) {
         EngineView(s, 720, 720, Modifier.fillMaxWidth().aspectRatio(1.25f))
@@ -99,10 +101,21 @@ private fun Person(s: Studio, index: Int, onClose: () -> Unit) {
         }
         var tall by remember { mutableFloatStateOf(if (c.has("scale")) c.number("scale") else 1f) }
         Text("Height ${(tall * 100).toInt()}%")
-        Slider(tall, { tall = it }, valueRange = 0.6f..1.4f, onValueChangeFinished = { change { it.put("scale", (tall * 100).toInt() / 100.0) } })
+        Slider(tall, { tall = it }, valueRange = 0.4f..3f, onValueChangeFinished = { change { it.put("scale", (tall * 100).toInt() / 100.0) } })
 
         Heading("Voice")
         VoicePicker(s, c.text("id"), c.text("name"), c.text("voice"), if (c.has("pitch")) c.number("pitch") else 1f)
+
+        // What the director put on them besides the avatar, and how it shaped them.
+        if (look != null) {
+            Heading("Look")
+            fun drop(list: String, i: Int) = change { it.optJSONObject("look")?.optJSONArray(list)?.remove(i) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                look.list("items").forEachIndexed { i, w -> InputChip(true, { drop("items", i) }, { Text(w.text("name").ifEmpty { w.text("slot").replace('_', ' ') }) }, trailingIcon = { Icon(Icons.Outlined.Close, "Take off", Modifier.size(18.dp)) }) }
+                look.list("made").forEachIndexed { i, w -> InputChip(true, { drop("made", i) }, { Text(w.text("name").ifEmpty { w.text("id") }.replace('_', ' ')) }, trailingIcon = { Icon(Icons.Outlined.Close, "Take off", Modifier.size(18.dp)) }) }
+                AssistChip({ change { it.remove("look") } }, { Text("Only the avatar") })
+            }
+        }
 
         Heading("Avatar")
         val user = a.text("kind") == "user"

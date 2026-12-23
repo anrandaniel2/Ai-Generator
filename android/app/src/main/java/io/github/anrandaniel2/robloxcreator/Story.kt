@@ -90,6 +90,15 @@ fun doing(tool: String, a: JSONObject?): Pair<ImageVector, String> {
         "search_assets" -> Icons.Outlined.TravelExplore to "Searches Roblox models for “${of("query")}”"
         "import_model" -> Icons.Outlined.Download to "Imports model ${of("asset_id")}"
         "create_character" -> Icons.Outlined.PersonAdd to "Casts ${of("name")}"
+        "search_catalog" -> Icons.Outlined.Checkroom to "Searches the catalogue for “${of("query")}”"
+        "dress_character" -> Icons.Outlined.Checkroom to "Dresses ${of("character")}"
+        "shape_character" -> Icons.Outlined.AccessibilityNew to "Shapes ${of("character")}'s body"
+        "preview_character" -> Icons.Outlined.Person to if (a?.has("try") == true) "Tries something on ${of("character")}" else "Looks at ${of("character")}"
+        "preview_object" -> Icons.Outlined.ViewInAr to "Looks at ${of("object").ifEmpty { of("model") }.ifEmpty { of("ready") }.ifEmpty { of("asset_id") }.replace('_', ' ')}"
+        "animate" -> Icons.Outlined.Animation to if (of("id") == "light") "Changes the light over time" else "Sets ${of("id").substringAfter(':').replace('_', ' ')} in motion"
+        "set_light" -> Icons.Outlined.WbSunny to "Sets the light of ${of("scene")}"
+        "search_skies" -> Icons.Outlined.Cloud to "Searches skies for “${of("query")}”"
+        "import_sky" -> Icons.Outlined.Cloud to "Downloads the sky ${of("sky").replace('_', ' ')}"
         "write_scene" -> Icons.Outlined.Movie to "Writes the scene ${of("title").ifEmpty { of("id") }}"
         "build_object" -> Icons.Outlined.ViewInAr to "Builds ${of("name").ifEmpty { of("id") }.replace('_', ' ')}"
         "edit_object" -> Icons.Outlined.ViewInAr to "Changes ${of("id").replace('_', ' ')}"
@@ -103,7 +112,7 @@ fun doing(tool: String, a: JSONObject?): Pair<ImageVector, String> {
         "find_vfx_online" -> Icons.Outlined.TravelExplore to "Searches Roblox effects for “${of("query")}”"
         "preview_vfx" -> Icons.Outlined.AutoAwesome to "Tries the effect ${of("vfx").ifEmpty { of("asset_id") }.replace('_', ' ')}"
         "import_vfx" -> Icons.Outlined.Download to "Downloads the effect ${of("vfx").ifEmpty { of("asset_id") }.replace('_', ' ')}"
-        "edit_place" -> Icons.Outlined.Landscape to "Changes the set"
+        "edit_place" -> Icons.Outlined.ViewInAr to "Puts ${of("id").ifEmpty { of("model") }.replace('_', ' ')} into the scene"
         "place_character" -> Icons.Outlined.PersonPinCircle to "Places ${of("character")}"
         "apply_animation" -> Icons.Outlined.DirectionsRun to "Animates ${of("character")}"
         "move_character" -> Icons.Outlined.DirectionsWalk to "Moves ${of("character")}"
@@ -404,7 +413,7 @@ private fun SendButton(can: Boolean, stop: Boolean, onClick: () -> Unit) {
 private class Starter(val icon: ImageVector, val label: String, val story: String)
 
 private val Starters = listOf(
-    Starter(Icons.Outlined.School, "The empty seat", "A new boy enters the classroom. Everyone laughs at him, and he slowly walks toward the only empty seat. The girl next to it smiles and moves her bag away."),
+    Starter(Icons.Outlined.Shield, "The knight and the giant", "At dawn a small knight in a red cape waits before a castle. A giant as tall as the towers walks out of the fog. The knight lifts a glowing sword, and the giant kneels down and asks for a friend."),
     Starter(Icons.Outlined.NightsStay, "Something in the forest", "Two friends camp in a dark forest. One hears a noise and goes to look with a torch. The other turns around and realises that the friend is standing right behind her, and has been the whole time."),
     Starter(Icons.Outlined.EmojiEvents, "The last race", "A girl nobody believes in enters the city race. She falls, gets up while the crowd goes silent, and wins by a step. Her rival is the first to clap."),
     Starter(Icons.Outlined.SentimentVerySatisfied, "The worst waiter", "It is a waiter's first day. He drops every plate, dances to hide it, and the guests think it is the show. The boss gives him a stage."),
@@ -416,7 +425,7 @@ private fun Empty(s: Studio, modifier: Modifier) {
     val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
     Box(modifier.fillMaxWidth(), if (typing) Alignment.BottomCenter else Alignment.Center) {
         if (s.scenes.isNotEmpty()) Column(Modifier.widthIn(max = 480.dp).padding(24.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
-            // A film that came without a conversation, such as the demo.
+            // A film that came without a conversation.
             Mark(52.dp)
             Text(s.project?.text("title") ?: "", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
             Text(s.project?.text("story") ?: "", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 6, overflow = TextOverflow.Ellipsis)

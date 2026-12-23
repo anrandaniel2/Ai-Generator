@@ -270,7 +270,7 @@ private fun ColumnScope.Textures(e: Editor) {
         delay(if (found == null) 0 else 350)
         runCatching { (api("textures.search", obj("text" to find)) as JSONArray).objects() }.onSuccess { found = it; why = null }.onFailure { if (it is Refused) why = it.message else throw it }
     }
-    val own = s.project.list("textures")
+    val own = s.project.list("textures").filterNot(::sky)
     val t = e.chosen
     val wears = t?.has("material") == true
     fun wear(id: String) {

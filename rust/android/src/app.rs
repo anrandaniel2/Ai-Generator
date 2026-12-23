@@ -24,7 +24,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const BASE: &[u8] = include_bytes!("../../../library/library.json");
-const DEMO: &str = include_str!("../../../library/demo.json");
+/// Settings are marked with the version they were made for.
+const SINCE: u32 = 5;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -42,12 +43,13 @@ struct Settings {
     mcp_url: String,
     /// One of `web::SERVICES`; empty for the free search engines.
     search: String,
+    since: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         let c = agent::Config::default();
-        Settings { provider: agent::PROVIDERS[0].0.into(), providers: vec![], model: c.model, vision: c.vision, helpers: Hands::default(), look: Look::default(), permissions: Permissions::default(), mcp_url: String::new(), search: String::new() }
+        Settings { provider: agent::PROVIDERS[0].0.into(), providers: vec![], model: c.model, vision: c.vision, helpers: Hands::default(), look: Look::default(), permissions: Permissions::default(), mcp_url: String::new(), search: String::new(), since: SINCE }
     }
 }
 
@@ -65,7 +67,7 @@ struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Look { theme: "black".into(), palette: "FOREST".into(), wavy: true }
+        Look { theme: "black".into(), palette: "BLUE".into(), wavy: true }
     }
 }
 
@@ -467,7 +469,22 @@ impl App {
                 library.collections = own.collections;
             }
         }
-        let mut settings: Settings = std::fs::read(dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let kept: Option<Value> = std::fs::read(dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        let mut settings: Settings = kept.clone().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        if kept.is_none_or(|v| v["since"].is_null()) {
+            // From before 0.5: green was what one got without choosing, and a
+            // demo film came with the app.
+            if settings.look.palette == "FOREST" {
+                settings.look.palette = Look::default().palette;
+            }
+            let demo = dir.join("projects/the-empty-seat");
+            let is = |v: Value| v["scenes"].as_array().is_some_and(|s| s.iter().map(|s| s["id"].as_str().unwrap_or("")).eq(["arrival", "laughter", "night", "show", "friends"]));
+            if std::fs::read(demo.join("project.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).is_some_and(is) {
+                let _ = std::fs::remove_dir_all(&demo);
+            }
+            save(&dir.join("settings.json"), &serde_json::to_vec_pretty(&settings).unwrap())?;
+        }
+        std::fs::create_dir_all(dir.join("projects")).map_err(|e| e.to_string())?;
         settings.permissions.complete();
         let app = App {
             dir,
@@ -489,10 +506,6 @@ impl App {
         if let Some(engine) = app.engine.clone() {
             let (live, open, library, dir) = (app.live.clone(), app.open.clone(), app.library.clone(), app.dir.clone());
             std::thread::Builder::new().name("reel-live".into()).stack_size(8 << 20).spawn(move || live.work(engine, open, library, dir)).map_err(|e| e.to_string())?;
-        }
-        if !app.dir.join("projects").exists() {
-            let project = serde_json::from_str(DEMO).map_err(|e| e.to_string())?;
-            save_project(&app.dir, &Open { id: "the-empty-seat".into(), project })?;
         }
         // A sign-in that was under way when the app was stopped goes on.
         if let Some(kept) = std::fs::read(app.dir.join("signin.json")).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()).filter(|k| seconds() < k.began + CODE_LASTS) {
@@ -792,6 +805,7 @@ impl App {
                 "materials": sets::MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>(),
                 "scenery": maps::SCENERY.iter().map(|s| json!({ "id": s.0, "about": s.1 })).collect::<Vec<_>>(),
                 "vfx_kinds": vfx::KINDS, "vfx_order": vfx::keys(),
+                "holds": reel_director::avatar::HOLDS.iter().map(|h| h.0).collect::<Vec<_>>(),
                 "effects": compile::EFFECTS, "moods": compile::MOODS, "transitions": compile::TRANSITIONS,
                 "categories": CATEGORIES.iter().map(|c| c.0).collect::<Vec<_>>(),
                 "sounds": lock(&self.library).sounds, "wardrobe": lock(&self.library).wardrobe,
@@ -926,7 +940,7 @@ impl App {
                 let avatar: Option<Avatar> = if a["avatar"].is_null() { None } else { Some(arg(a, "avatar")?) };
                 let e = lock(&self.library).get(id).cloned().ok_or("not in the library")?;
                 let looped = a["loop"].as_bool().unwrap_or(true);
-                let bytes = place::preview(&e, rig, a["speed"].as_f64().unwrap_or(1.0) as f32, looped, avatar, &self.dir)?;
+                let bytes = place::preview(&e, rig, a["speed"].as_f64().unwrap_or(1.0) as f32, looped, avatar, serde_json::from_value(a["look"].clone()).unwrap_or_default(), &self.dir)?;
                 self.live_off()?.open(&bytes)?;
                 Value::Null
             }
@@ -1333,17 +1347,37 @@ mod tests {
     fn app(name: &str) -> App {
         let dir = std::env::temp_dir().join(format!("reel-app-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        App::new(dir.clone(), dir.join("cache"), Arc::new(Fake), Arc::new(Fake), None).unwrap()
+        let a = App::new(dir.clone(), dir.join("cache"), Arc::new(Fake), Arc::new(Fake), None).unwrap();
+        save_project(&dir, &Open { id: "test-film".into(), project: serde_json::from_str(include_str!("../../../tools/test-film.json")).unwrap() }).unwrap();
+        a
     }
 
     #[test]
-    fn the_demo_is_there_and_plays() {
+    fn what_came_with_an_older_version_goes() {
+        let a = app("older");
+        assert_eq!(a.call("settings", &json!({})).unwrap()["settings"]["look"]["palette"], "BLUE");
+        let film = |ids: &[&str]| json!({ "title": "The Empty Seat", "scenes": ids.iter().map(|i| json!({ "id": i })).collect::<Vec<_>>() }).to_string();
+        let demo = a.dir.join("projects/the-empty-seat");
+        let again = || App::new(a.dir.clone(), a.cache.clone(), Arc::new(Fake), Arc::new(Fake), None).unwrap();
+        let old = r#"{"look":{"theme":"dark","palette":"FOREST","wavy":true}}"#;
+        for (settings, ids, stays) in [(old, &["arrival", "laughter", "night", "show", "friends"][..], false), (old, &["mine"][..], true), (r#"{"since":5,"look":{"palette":"FOREST"}}"#, &["arrival", "laughter", "night", "show", "friends"][..], true)] {
+            std::fs::create_dir_all(&demo).unwrap();
+            std::fs::write(demo.join("project.json"), film(ids)).unwrap();
+            std::fs::write(a.dir.join("settings.json"), settings).unwrap();
+            let look = again().call("settings", &json!({})).unwrap()["settings"]["look"].clone();
+            assert_eq!((demo.exists(), look["palette"] == "FOREST"), (stays, settings != old), "{settings} {ids:?}");
+        }
+        std::fs::remove_dir_all(&a.dir).unwrap();
+    }
+
+    #[test]
+    fn a_film_plays_and_is_kept() {
         let a = app("demo");
         let list = a.call("projects", &json!({})).unwrap();
-        assert_eq!(list[0]["scenes"], 5);
+        assert_eq!(list[0]["scenes"], 2);
         let p = a.call("project.open", &json!({ "id": list[0]["id"] })).unwrap();
         assert_eq!(p["timeline"]["problems"], json!([]));
-        assert_eq!(p["timeline"]["scenes"].as_array().unwrap().len(), 5);
+        assert_eq!(p["timeline"]["scenes"].as_array().unwrap().len(), 2);
         // an edit survives a restart
         let mut edited = p["project"].clone();
         edited["scenes"][0]["duration"] = json!(16.0);
@@ -1371,7 +1405,7 @@ mod tests {
     #[test]
     fn a_director_run_asks_first_and_reports() {
         let a = app("direct");
-        a.call("project.open", &json!({ "id": "the-empty-seat" })).unwrap();
+        a.call("project.open", &json!({ "id": "test-film" })).unwrap();
         a.call("direct", &json!({ "story": "A story", "keys": { "nvidia": "k" } })).unwrap();
         assert!(a.call("project.put", &json!({ "project": {} })).is_err());
         // the user changes something meanwhile, and it stays
@@ -1405,7 +1439,7 @@ mod tests {
         assert_eq!(a.call("state", &json!({})).unwrap()["undo"], 1);
         // the conversation is still there the next time
         let b = App::new(a.dir.clone(), a.cache.clone(), Arc::new(Fake), Arc::new(Fake), None).unwrap();
-        b.call("project.open", &json!({ "id": "the-empty-seat" })).unwrap();
+        b.call("project.open", &json!({ "id": "test-film" })).unwrap();
         let again = b.call("state", &json!({ "from": 0 })).unwrap()["log"].clone();
         assert_eq!((&again[0]["event"], &again[0]["text"], again.as_array().unwrap().len()), (&json!("asked"), &json!("A story"), s["log"].as_array().unwrap().len()));
         std::fs::remove_dir_all(&a.dir).unwrap();
@@ -1414,12 +1448,12 @@ mod tests {
     #[test]
     fn what_the_phone_ended_can_go_on() {
         let a = app("ended");
-        a.call("project.open", &json!({ "id": "the-empty-seat" })).unwrap();
-        let chat = a.folder("the-empty-seat").unwrap().join("chat.json");
+        a.call("project.open", &json!({ "id": "test-film" })).unwrap();
+        let chat = a.folder("test-film").unwrap().join("chat.json");
         save(&chat, br#"[{"event":"asked","text":"A story","agent":0},{"event":"calls","tool":"check","args":{},"agent":0}]"#).unwrap();
         std::fs::write(a.dir.join("settings.json"), r#"{"permissions":{"luau":"deny"}}"#).unwrap();
         let b = App::new(a.dir.clone(), a.cache.clone(), Arc::new(Fake), Arc::new(Fake), None).unwrap();
-        b.call("project.open", &json!({ "id": "the-empty-seat" })).unwrap();
+        b.call("project.open", &json!({ "id": "test-film" })).unwrap();
         assert_eq!(b.call("state", &json!({ "from": 0 })).unwrap()["log"][2]["event"], "failed");
         // settings from before there was a web or a phone to ask about
         let p = b.call("settings", &json!({})).unwrap()["settings"]["permissions"].clone();

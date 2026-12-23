@@ -30,7 +30,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
   film:
     concurrency: { group: "film-${{ github.ref }}", cancel-in-progress: false }
-    # Renders the demo in the engine, on a software GPU.
+    # Renders a test film, and what the director's tools make, in the engine, on a software GPU.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -46,15 +46,6 @@ jobs:
       - if: always()
         run: grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' out.txt > o.txt; bash tools/ci-report.sh film o.txt $(ls film/* 2>/dev/null)
         env: { GH_TOKEN: "${{ github.token }}" }
-      # The whole film, with its sound, as a video to watch.
-      - name: render
-        run: |
-          RUSTUDIO_AUTO_QUALITY_LEVEL=10 rust/target/release/reel render library/demo.json the-empty-seat.mp4 --size 960x540 --fps 24 2>&1 | grep -v 'legacy textures' | tee r.txt; exit ${PIPESTATUS[0]}
-      - if: always()
-        run: bash tools/ci-report.sh movie r.txt $(ls the-empty-seat.mp4 2>/dev/null)
-        env: { GH_TOKEN: "${{ github.token }}" }
-      - uses: actions/upload-artifact@v4
-        with: { name: the-empty-seat, path: the-empty-seat.mp4 }
   apk:
     concurrency: { group: "apk-${{ github.ref }}", cancel-in-progress: false }
     runs-on: ubuntu-24.04
@@ -79,7 +70,10 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
       - run: keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep SHA256
       - uses: actions/upload-artifact@v4
-        with: { name: roblox-creator-apk, path: android/app/build/outputs/apk/*/*.apk }
+        with: { name: roblox-creator-apk, path: android/app/build/outputs/apk/release/*.apk }
+      # The same app, open for the emulator test to put films into.
+      - uses: actions/upload-artifact@v4
+        with: { name: debug-apk, path: android/app/build/outputs/apk/debug/*.apk, retention-days: 3 }
   kotlin:
     concurrency: { group: "kotlin-${{ github.ref }}", cancel-in-progress: true }
     # The app's own code, without the native library: quick.
@@ -102,7 +96,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: roblox-creator-apk, path: apk }
+        with: { name: debug-apk, path: apk }
+      - uses: actions/download-artifact@v4
+        with: { name: roblox-creator-apk, path: release }
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -117,7 +113,7 @@ jobs:
           ram-size: 6144M
           disk-size: 8G
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash tools/ci-emulator.sh $(find apk -name '*.apk' | head -1)
+          script: bash tools/ci-emulator.sh $(find apk -name '*.apk' | head -1) $(find release -name '*.apk' | head -1)
       - if: always()
         run: bash tools/ci-report.sh emulator emu.txt $(ls emu/* 2>/dev/null)
         env: { GH_TOKEN: "${{ github.token }}" }

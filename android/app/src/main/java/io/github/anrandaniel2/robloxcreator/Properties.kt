@@ -49,7 +49,10 @@ internal fun rgb(c: JSONArray?): Color = if (c == null) Rs.text else Color(c.opt
 
 /** Roblox's materials, then the textures this film has downloaded. */
 internal fun materials(s: Studio): List<Pair<String, String>> =
-    s.project.list("textures").map { "texture:${it.text("id")}" to it.text("name") } + s.choices.optJSONArray("materials").strings().map { it to it }
+    s.project.list("textures").filterNot(::sky).map { "texture:${it.text("id")}" to it.text("name") } + s.choices.optJSONArray("materials").strings().map { it to it }
+
+/** Skies are kept with the textures; they have six faces. */
+internal fun sky(t: JSONObject) = t.optJSONObject("maps")?.has("Bk") == true
 
 /** Where a scene can play: the sets, the film's own maps, and imported places. */
 internal fun places(s: Studio): List<Pair<String, String>> =
@@ -105,6 +108,20 @@ private fun Thing(e: Editor, t: JSONObject) {
         if (size != null && (kind == "part" || kind == "brick" || sole)) Three("Size", size) { k, v -> if (v > 0) edit("size" to arr(List(3) { if (it == k) v.toDouble() else size.optDouble(it) })) }
         val scale = t.number("scale")
         if (t.has("scale") && scale > 0) Line("Scale") { Number(scale, "Scale", Modifier.weight(1f)) { if (it > 0) edit("scale" to (it / scale).toDouble()) } }
+        t.optJSONArray("stretch")?.let { v -> if (!sole) Three("Stretch", v) { k, n -> if (n > 0) edit("stretch" to arr(List(3) { if (it == k) n.toDouble() else v.optDouble(it) })) } }
+        t.optJSONArray("tilt")?.let { v ->
+            Line("Leans") {
+                Number(v.optDouble(0).toFloat(), "Leans around X", Modifier.weight(1f), "X" to Rs.axes[0], "°") { edit("tilt" to arr(listOf(it.toDouble(), v.optDouble(1)))) }
+                Spacer(Modifier.width(6.dp))
+                Number(v.optDouble(1).toFloat(), "Leans around Z", Modifier.weight(1f), "Z" to Rs.axes[2], "°") { edit("tilt" to arr(listOf(v.optDouble(0), it.toDouble()))) }
+            }
+        }
+    }
+    if (t.has("on")) Section("Held or worn", t.text("on").isNotEmpty()) {
+        val cast = e.scene.list("cast").map { it.text("character") }
+        val people = e.s.project.list("characters").filter { it.text("id") in cast }.map { it.text("id") to it.text("name") }
+        Line("By") { Drop(t.text("on"), "Held by", listOf("" to "Nobody") + people, Modifier.weight(1f)) { edit("on" to it) } }
+        if (t.text("on").isNotEmpty()) Line("Where") { Drop(t.text("hold"), "Where", e.s.choices.optJSONArray("holds").strings().map { it to it.replace('_', ' ') }, Modifier.weight(1f)) { edit("hold" to it) } }
     }
     if (t.has("color") || t.has("material") || t.has("transparency")) Section("Appearance") {
         val color = t.optJSONArray("color")
@@ -144,6 +161,15 @@ private fun Thing(e: Editor, t: JSONObject) {
     if (t.optBoolean("changed")) Row(Modifier.padding(12.dp)) { Slab("As the set has it", Rs.tab) { edit("reset" to true) } }
 }
 
+private data class Light(val name: String, val label: String, val usual: Float, val range: ClosedFloatingPointRange<Float>)
+
+/** What `light.rs` can set, and how it is without. */
+private val Lights = listOf(
+    Light("brightness", "Sun", 2.4f, 0f..10f), Light("exposure", "Exposure", 0f, -3f..3f), Light("fog", "Fog", 0.28f, 0f..1f), Light("haze", "Haze", 1f, 0f..10f),
+    Light("clouds", "Clouds", 0f, 0f..1f), Light("stars", "Stars", 3000f, 0f..5000f), Light("rays", "Sun rays", 0f, 0f..1f), Light("bloom", "Bloom", 0.35f, 0f..4f),
+    Light("blur_far", "Far blur", 0f, 0f..1f), Light("contrast", "Contrast", 0f, -1f..2f), Light("saturation", "Saturation", 0f, -1f..2f),
+)
+
 /** The scene itself. */
 @Composable
 private fun Stage(e: Editor) {
@@ -155,6 +181,15 @@ private fun Stage(e: Editor) {
     Section("Lighting") {
         Hour(e)
         Line("Mood") { Drop(stage.text("mood"), "Mood", e.s.choices.optJSONArray("moods").strings().map { it to it }, Modifier.weight(1f)) { e.stage("mood" to it) } }
+    }
+    val light = stage.optJSONObject("light") ?: JSONObject()
+    fun set(name: String, v: Any?) = e.stage("light" to obj(name to v))
+    Section("Sky and effects", light.length() > 0) {
+        val skies = e.s.project.list("textures").filter(::sky).map { it.text("id") to it.text("name") }
+        if (skies.isNotEmpty()) Line("Sky") { Drop(light.text("sky").ifEmpty { "default" }, "Sky", listOf("default" to "Roblox's own") + skies, Modifier.weight(1f)) { set("sky", it) } }
+        Check("Shadows", light.optBoolean("shadows", true)) { set("shadows", it) }
+        Lights.forEach { (name, label, usual, range) -> Glide(label, if (light.has(name)) light.number(name) else usual, range) { set(name, it.toDouble()) } }
+        if (light.length() > 0) Row(Modifier.padding(12.dp)) { Slab("As the hour and mood have it", Rs.tab) { e.stage("light" to JSONObject().also { all -> light.keys().forEach { k -> all.put(k, JSONObject.NULL) } }) } }
     }
     Events(e, "Shots", "cameras", Icons.Outlined.Videocam)
     Events(e, "Lines", "dialogue", Icons.Outlined.ChatBubbleOutline)

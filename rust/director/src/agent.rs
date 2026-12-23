@@ -85,7 +85,7 @@ General rules:
 How to work:
 1. Show your plan with plan: the cast, each scene by name, the last look. Keep it up to date as you finish things. Read list_environments and list_wardrobe once.
 2. Choose the picture with set_format: 16:9 for most films, 9:16 for something short and personal that will be watched on a phone, 21:9 for an epic, 1:1 or 4:5 for a post. 1080 is right unless there is a reason for more; 24 frames a second feels like cinema, 30 like television, 60 suits fast action.
-3. Break the story into scenes. Give every character who matters a look of their own with create_character. Use R15 unless asked otherwise. A face doesn't move: where someone's feelings change, give them another 'face' in that scene's cast.
+3. Break the story into scenes. Give every character who matters a look of their own: create_character first, then dress_character and shape_character for what makes them who they are, and look at them with preview_character. Use R15 unless asked otherwise. A face doesn't move: where someone's feelings change, give them another 'face' in that scene's cast.
 4. For each scene, decide for every character what they are doing and feeling at each moment, then find an animation for each different action or emotion, and music and sounds for the scene.
 5. Write each scene with write_scene. Fix every problem it reports.
 6. Look at what you made, and fix what is wrong.
@@ -148,11 +148,46 @@ const CRAFT: &[(&[&str], &str)] = &[
 - If recording fails, go on: the subtitles are still there. Try record_voices once at the end.",
     ),
     (
+        &["dress_character", "shape_character"],
+        "Looks:
+- Everything about a character can be changed. create_character makes the plain person (an outfit, or a real user's avatar). dress_character puts things on; shape_character changes the body.
+- search_catalog looks through Roblox's whole catalogue, one 'kind' at a time: 'back' for capes, wings and swords, 'hat', 'face_accessory', 'jacket', 'dress', 'shirt', 'body' for whole bodies as bundles. Paid items are there too and cost nothing here; nothing is bought. An answer with a note that an item can't be loaded means Roblox wants the person signed in: take another one, or make it yourself.
+- dress_character 'wear' takes item ids, 'bundles' bundle ids, 'take_off' slots or ids. 'make' puts on something of your own: 'ready' for a cape, long_cape, wings, halo, crown, horns, backpack, belt, tail, glasses, scarf, sword, shield, staff or torch in your colours, or 'parts' of your own at a place on the body. A cape hangs, waves and flies by itself ('sway').
+- shape_character: 'scale' for the whole body (0.6 a small child, 2.5 an ogre), 'build' for Roblox's own proportions, 'shape' for single limbs ({\"arms\": [1.8, 1.1, 1.8], \"head\": 0.7}), 'colors' and 'materials' by limb (a stone golem, a robot of metal), 'transparency' for a ghost, 'glow', 'moves' for how they walk.
+- Look at every important character with preview_character. 'try' shows changes without keeping them: compare before you decide.
+- A costume that is only for one scene: objects with 'on' in that scene.",
+    ),
+    (
         &["build_object", "edit_set_part"],
-        "Building:
-- When the story needs something the set doesn't have (a cake, a car, a throne, a campfire), make it with build_object: 5 to 40 simple parts in believable colours and materials, each a sensible size next to a 5 stud person. Parts that touch should overlap by 0.05 rather than share a face. Keep walkways free.
+        "Objects:
+- A scene is more than its set: put in what the story is about and what makes the place lived in. build_object with 'ready' places a tree, a table, a lamp, a car or anything else of the scenery at once; with 'parts' you make what there isn't (a cake, a spaceship, a throne): 5 to 60 simple parts in believable colours and materials, each a sensible size next to a 5 stud person. Parts that touch should overlap by 0.05 rather than share a face. Keep walkways free. search_assets and import_model bring in real Roblox models, edit_place puts them in.
+- Anything can have any size: 'scale' for all of it, 'stretch' for its sides one by one, 0.01 to 100 times. A house as a toy, a duck as large as a ship. edit_object changes it later, edit_set_part does it for parts of the set, shape_character for people.
+- Give a thing to somebody with 'on' and 'hold': a cup in the right hand, a hat on the head. It then goes with them. To hand it over or put it down, end the scene there and give it to the other one in the next.
+- Look at what you built or are about to import with preview_object.
 - Change the set itself with edit_set_part (inspect_set lists its parts): repaint a wall, write on the board, hide a desk.
 - Write a scene first, then build what stands in it.",
+    ),
+    (
+        &["animate"],
+        "Things that move:
+- animate moves anything by keyframes: 'object:cake', one of its parts 'object:cart#2' (a wheel), 'model:ship', 'set:Parts/12' (a door of the set), 'character:gor' as a whole, or 'light'. Each key says how it is at that time compared with how it stands: 'by' in studs, 'turn' in degrees, 'scale' in times, 'color', 'transparency', 'glow'. What a key leaves out isn't touched by it.
+- A door: 'pivot' at its hinge, one key with turn [0,90,0]. A wheel, a fan, a planet: turn [0,360,0], ease linear, repeat loop. A lamp in the wind: pivot at the top, repeat swing. A ship that leaves: by [0,0,-200] over 8 s. Something appears: scale 0 at 0, 1 at 0.6 with ease elastic. A bomb falls: ease in; a ball lands: ease bounce.
+- For a character it adds to what they do: a giant that shrinks, a ghost that rises and fades, a hero who flies ('by' lifts them while an animation plays). What arms and legs do is create_animation.
+- A camera subject may be the thing that moves: the camera goes along. Check with capture_preview at three or more 'times' of the movement.",
+    ),
+    (
+        &["set_light", "import_sky"],
+        "Light and sky:
+- Every scene gets its light from 'clock' and 'mood'. set_light goes further: fog and its colour, clouds, stars, sun rays, shadows, ambient light, exposure, contrast, saturation, tint, bloom, depth of field. Change three to five things that say one feeling, not everything. Horror: clock 0, fog 0.6 in dark blue, saturation -0.4, ambient [20,22,34]. Golden evening: clock 17.6, rays 0.15, fog_color [255,190,130]. Dream: bloom 1, blur_far 0.4, tint towards pink. Keep faces bright enough to read: raise exposure or put a lamp (an object part with 'light') near them.
+- blur_far 0.2 to 0.5 sets people off from the background; the focus stays on the shot's subject by itself.
+- search_skies and import_sky bring in photographed skies; the answer says at which hours the sun of the light stands where the sky's does.
+- Light that changes in a scene (a sunset, a power cut, lightning, an alarm in red) is animate with the id 'light'. ease snap switches at once.",
+    ),
+    (
+        &["add_camera", "write_scene"],
+        "Moving cameras:
+- 'zoom' ends a shot at another lens: from fov 60 to 25 for a shock, together with pull_out for vertigo. 'roll' 5 to 15 leans the picture for unease. Lens 25 for faces, 50 usual, 80 for large places.
+- For a flight, a reveal or a run through a set use kind path: 'path' has 2 to 6 stops with a time in the shot, where the camera is, and what it looks at. Stay 4 studs clear of walls and above the floor.",
     ),
     (
         &["create_map"],

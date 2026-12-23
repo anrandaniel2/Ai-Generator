@@ -29,6 +29,8 @@ director = [
         plan(0), ("set_title", dict(title="Behind you")), ("set_format", dict(aspect="4:5", resolution=1080, fps=30)),
         ("create_character", dict(id="ana", name="Ana", shirt=607785314)), ("create_character", dict(id="noah", name="Noah"))]),
     ("", [("search_animations", dict(query="look around", rig="R15")), ("search_animations", dict(query="walk", rig="R15"))]),
+    ("Noah gets a cape and is a head taller.", [("dress_character", dict(character="noah", make=[dict(ready="cape", color=[40, 70, 170])])), ("shape_character", dict(character="noah", scale=1.15, shape=dict(legs=1.15)))]),
+    ("", [("preview_character", dict(character="noah"))]),
     ("They sit by the fire, and Noah hears something.", [
         scene("camp", "The camp fire", 9, [("noah", [3, 3]), ("ana", [-3, 3])], [("noah", "Did you hear that?"), ("ana", "It's only the wind.")],
               animations=[dict(character="noah", animation_id=507766951, start=.5, duration=6)]), plan(1)]),
@@ -40,7 +42,8 @@ director = [
     ("", [("capture_preview", dict(scene="camp"))]),
     ("", [("shell", dict(command="id"))]),
     ("", [("build_object", dict(scene="camp", id="tent", name="Tent", at=[-9, 0, 6], parts=[
-        dict(shape="wedge", at=[0, 2.5, -2], size=[7, 5, 4], color=[196, 90, 40]), dict(shape="wedge", at=[0, 2.5, 2], size=[7, 5, 4], turn=[0, 180, 0], color=[196, 90, 40])]))]),
+        dict(shape="wedge", at=[0, 2.5, -2], size=[7, 5, 4], color=[196, 90, 40]), dict(shape="wedge", at=[0, 2.5, 2], size=[7, 5, 4], turn=[0, 180, 0], color=[196, 90, 40])])),
+          ("set_light", dict(scene="camp", settings=dict(fog=.45, stars=5000))), ("animate", dict(scene="camp", id="object:tent", repeat="swing", keys=[dict(time=0, turn=[0, 0, -2]), dict(time=1.5, turn=[0, 0, 2])]))]),
     ("", [("delegate", dict(title="The noise", task="NOISE: write the scene in which Noah walks off with a torch.")),
           ("delegate", dict(title="The ending", task="ENDING: write the scene in which Ana turns round."))]),
     ("", [("run_luau", dict(code="return #workspace:GetDescendants()")), plan(3)]),

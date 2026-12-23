@@ -16,7 +16,6 @@ Nothing is generated as video. The film is a Roblox place that runs, so it can a
 | `library/library.json` | 530 real Roblox animations with their IDs, creators, lengths and rigs. Details only; the keyframes come from Roblox when a film plays. |
 | `library/sounds.tsv` | 12,665 songs, ambient recordings and sound effects in the public domain: where each is, its length, loudness and what it is about. A film downloads the ones it uses. Collected by `tools/harvest-sounds.py`. |
 | `library/vfx.json` | 84 particle effects: fire, smoke, explosions, auras, hits, magic, weather, feelings. Settings only; `tools/make-vfx.py` writes it. |
-| `library/demo.json` | *The Empty Seat*, the five-scene demo. It is in the app at the first start. |
 
 ## Animations
 
@@ -31,6 +30,10 @@ The library was collected by `rust/director/examples/harvest.rs` using signed-ou
 The model gets the story and a set of tools: search animations, look at sets, cast and dress characters, stage moves, put animations, lines, shots, sounds and effects on the timeline, look at rendered frames, and run Luau in the film. Its instructions (`BRIEF` and `CRAFT` in `agent.rs`) say when to use which, and only name tools it really has.
 
 - **Seeing**: `capture_preview` answers with a storyboard, one frame for each shot of a scene, or with any moments asked for. `preview_animation` shows an animation in six steps.
+- **Looks**: `search_catalog` looks through Roblox's avatar catalogue, paid items and bundles too (nothing is bought; Roblox gives most of them only to a signed-in account). `dress_character` puts items and self-made things such as capes, wings and swords on somebody, `shape_character` changes their size, single limbs, colours, materials, transparency and glow. `preview_character` shows them from all sides, also with changes that aren't kept.
+- **Objects**: `build_object` adds ready-made things or builds them from parts, `edit_object` moves, scales, stretches and leans them, and a character can hold or wear them. `preview_object` shows one from four sides, a Creator Store model also before it is imported.
+- **Movement**: `animate` puts keyframes on an object, one part of it, a model, a part of the set, a whole character or the light.
+- **Light and sky**: `set_light` has some forty settings of Roblox's Lighting, atmosphere, clouds and picture effects. `search_skies` and `import_sky` turn a [Poly Haven](https://polyhaven.com) panorama into a skybox.
 - **Maps**: `create_map` makes a set of the model's own, outdoors or a room, out of ground, walls, over 40 kinds of ready-made scenery and its own parts, with named marks to act on. `preview_map` shows it from above and from its marks; `extend_map` changes it.
 - **Textures**: `search_textures` and `import_texture` bring photographed surfaces from [Poly Haven](https://polyhaven.com) into the film, for the maps and anything else made of parts.
 - **Effects**: `search_vfx` looks through the library, `find_vfx_online` through the Creator Store. `preview_vfx` shows several moments of an effect before `import_vfx` brings it into the film.
@@ -63,7 +66,7 @@ The open film runs in Rustudio's engine while the director works, and each chang
 
 - the **ribbon**: select, move, scale, rotate and transform with a grid and an angle to snap to; new parts, lights, scenery, characters; material and colour; the scene's place, hour and mood; new shots, lines, sounds and animations.
 - the **Explorer**: everything in the scene as a tree, down to single parts.
-- **Properties**: place, rotation, size, colour, material, transparency, light, collision, timing. A character's animations, walks and lines, and the scene's shots, open from here.
+- **Properties**: place, rotation, size, stretch, colour, material, transparency, light, collision, timing, who holds it. With nothing selected: the scene's hour, mood, sky, fog, clouds and picture effects. A character's animations, walks and lines, and the scene's shots, open from here.
 - the **Toolbox**: scenery, effects, textures and models. An effect plays in the picture by itself first, and is imported only when that is asked for.
 - the **Output**: what the director does.
 
@@ -77,15 +80,15 @@ Drag to look around, pinch to come closer, use the stick to walk. On a tablet th
 
     git submodule update --init
     tools/build-native.sh            # needs Rust 1.95+, NDK 27
-    cd android && gradle assembleDebug   # needs Gradle 9.7, JDK 17, SDK 37
+    cd android && gradle assembleRelease   # needs Gradle 9.7, JDK 17, SDK 37
 
-CI does the same and uploads `roblox-creator-apk`. The first start of the app downloads about 60 MB of Roblox's default content from Roblox, as Rustudio does.
+CI does the same and uploads `roblox-creator-apk`. The release build is signed with `~/.android/debug.keystore` unless `RELEASE_KEYSTORE`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` say otherwise. The first start of the app downloads about 60 MB of Roblox's default content from Roblox, as Rustudio does.
 
 On Linux, with a Vulkan driver and ffmpeg:
 
     cd rust && cargo build --release -p reel-stage
-    target/release/reel check  ../library/demo.json
-    target/release/reel render ../library/demo.json film.mp4
+    target/release/reel check  ../tools/test-film.json
+    target/release/reel render ../tools/test-film.json film.mp4
     NVIDIA_API_KEY=... target/release/reel direct story.txt project.json
 
 ## Licence and credits
@@ -100,7 +103,7 @@ Roblox's animations, avatar items, music and default content belong to Roblox an
 
 The songs and sounds of `library/sounds.tsv` were given to the public domain (CC0 1.0) by their authors, whose names are in the file. Most are from [OpenGameArt](https://opengameart.org), through the copies at [zuujis-cc0](https://github.com/zuujis-cc0) and [open-game-sfx-index](https://github.com/Mcamento8/open-game-sfx-index), and from [FreePD](https://github.com/0lhi/FreePD). None are in this repository.
 
-Textures are by the artists of [Poly Haven](https://polyhaven.com), CC0. Ready-made effects are by [KanzeroG](https://github.com/KanzeroG/roblox-vfx-animation) and from [steal-a-template](https://github.com/imafreakandyalldontknowit67/steal-a-template), both MIT; the others use sprites by [Kenney](https://kenney.nl), CC0. See `third_party/vfx/`.
+Textures and skies are by the artists of [Poly Haven](https://polyhaven.com), CC0. Ready-made effects are by [KanzeroG](https://github.com/KanzeroG/roblox-vfx-animation) and from [steal-a-template](https://github.com/imafreakandyalldontknowit67/steal-a-template), both MIT; the others use sprites by [Kenney](https://kenney.nl), CC0. See `third_party/vfx/`.
 
 Web search, the sorting of commands by risk, and the connection to Shizuku follow Aether's. Shizuku's API is under the Apache License 2.0 (© RikkaApps).
 

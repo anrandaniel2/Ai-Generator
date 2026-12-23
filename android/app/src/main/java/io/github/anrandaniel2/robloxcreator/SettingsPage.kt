@@ -523,11 +523,11 @@ private fun Look(s: Studio) {
     }
     SettingsSectionLabel("Colours")
     Panel(1) {
-        val palette = look.text("palette").ifEmpty { "FOREST" }
+        val palette = look.text("palette").ifEmpty { "BLUE" }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ThemePalette.entries.forEach { p -> Swatch(p.colorScheme(true).primary, p.name.lowercase().replaceFirstChar { it.uppercase() }, palette == p.name) { change { it.put("palette", p.name) } } }
         }
-        if (Build.VERSION.SDK_INT >= 31) Flip("From the wallpaper", null, palette == "wallpaper") { on -> change { it.put("palette", if (on) "wallpaper" else "FOREST") } }
+        if (Build.VERSION.SDK_INT >= 31) Flip("From the wallpaper", null, palette == "wallpaper") { on -> change { it.put("palette", if (on) "wallpaper" else "BLUE") } }
     }
     SettingsGroup(Modifier.settingsEntrance(2)) {
         item { Flip("Wavy progress", null, look.optBoolean("wavy", true)) { on -> change { it.put("wavy", on) } } }

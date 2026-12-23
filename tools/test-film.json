@@ -1,0 +1,326 @@
+{
+ "title": "Test film",
+ "story": "Used by the tests: a boy with a balloon meets a girl in the classroom.",
+ "characters": [
+  {
+   "id": "leo",
+   "name": "Leo",
+   "rig": "R15",
+   "scale": 0.95,
+   "avatar": {
+    "kind": "outfit",
+    "shirt": 607785314,
+    "pants": 398633812,
+    "face": 20418658,
+    "hair": [
+     1772336109
+    ],
+    "hats": [],
+    "skin": [
+     234,
+     184,
+     146
+    ]
+   }
+  },
+  {
+   "id": "mia",
+   "name": "Mia",
+   "rig": "R15",
+   "scale": 0.95,
+   "avatar": {
+    "kind": "outfit",
+    "shirt": 398634295,
+    "pants": 144076512,
+    "face": 144075659,
+    "hair": [
+     9244150641
+    ],
+    "hats": [],
+    "skin": [
+     180,
+     128,
+     90
+    ]
+   }
+  }
+ ],
+ "scenes": [
+  {
+   "id": "yard",
+   "title": "The balloon",
+   "environment": "schoolyard",
+   "duration": 10,
+   "clock": 17.4,
+   "mood": "warm",
+   "light": {
+    "fog": 0.36,
+    "rays": 0.12,
+    "clouds": 0.6
+   },
+   "cast": [
+    {
+     "character": "leo",
+     "at": [
+      0,
+      6
+     ],
+     "facing": 180
+    }
+   ],
+   "moves": [
+    {
+     "character": "leo",
+     "start": 4,
+     "to": [
+      -6,
+      2
+     ]
+    }
+   ],
+   "animations": [
+    {
+     "character": "leo",
+     "animation_id": 507770239,
+     "start": 0.5,
+     "duration": 3
+    }
+   ],
+   "objects": [
+    {
+     "id": "balloon",
+     "name": "Balloon",
+     "on": "leo",
+     "hold": "left_hand",
+     "at": [
+      0,
+      0,
+      0
+     ],
+     "solid": false,
+     "sway": 0.2,
+     "parts": [
+      {
+       "shape": "ball",
+       "at": [
+        0,
+        4,
+        0
+       ],
+       "size": [
+        1.8,
+        2.2,
+        1.8
+       ],
+       "color": [
+        214,
+        48,
+        56
+       ],
+       "material": "SmoothPlastic"
+      },
+      {
+       "shape": "cylinder",
+       "at": [
+        0,
+        1.4,
+        0
+       ],
+       "size": [
+        0.05,
+        3,
+        0.05
+       ],
+       "color": [
+        240,
+        240,
+        240
+       ],
+       "material": "Fabric"
+      }
+     ]
+    },
+    {
+     "id": "box",
+     "name": "Box",
+     "at": [
+      8,
+      0,
+      4
+     ],
+     "parts": [
+      {
+       "at": [
+        0,
+        1.5,
+        0
+       ],
+       "size": [
+        3,
+        3,
+        3
+       ],
+       "color": [
+        96,
+        120,
+        210
+       ],
+       "material": "Wood"
+      }
+     ]
+    }
+   ],
+   "tracks": [
+    {
+     "id": "object:box",
+     "repeat": "loop",
+     "keys": [
+      {
+       "time": 0,
+       "turn": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "time": 4,
+       "turn": [
+        0,
+        360,
+        0
+       ],
+       "ease": "linear"
+      }
+     ]
+    },
+    {
+     "id": "light",
+     "keys": [
+      {
+       "time": 10,
+       "light": {
+        "clock": 18.2
+       },
+       "ease": "linear"
+      }
+     ]
+    }
+   ],
+   "cameras": [
+    {
+     "start": 0,
+     "duration": 4,
+     "kind": "push_in",
+     "subject": "leo",
+     "size": "full",
+     "angle": 20
+    },
+    {
+     "start": 4,
+     "duration": 6,
+     "kind": "follow",
+     "subject": "leo",
+     "size": "wide",
+     "angle": 30
+    }
+   ],
+   "dialogue": [
+    {
+     "character": "leo",
+     "start": 1,
+     "duration": 2.5,
+     "text": "Don't let go, don't let go."
+    }
+   ],
+   "sounds": [
+    {
+     "sound": "wind",
+     "start": 0,
+     "volume": 0.3
+    }
+   ],
+   "transition": {
+    "enter": "fade",
+    "exit": "cut",
+    "seconds": 0.8
+   }
+  },
+  {
+   "id": "room",
+   "title": "The classroom",
+   "environment": "classroom",
+   "duration": 12,
+   "mood": "neutral",
+   "cast": [
+    {
+     "character": "leo",
+     "at": "door"
+    },
+    {
+     "character": "mia",
+     "at": "seat_2"
+    }
+   ],
+   "moves": [
+    {
+     "character": "leo",
+     "start": 1,
+     "to": "front"
+    }
+   ],
+   "animations": [
+    {
+     "character": "mia",
+     "animation_id": 10714350889,
+     "start": 3,
+     "duration": 5,
+     "layer": "upper"
+    }
+   ],
+   "cameras": [
+    {
+     "start": 0,
+     "duration": 4,
+     "kind": "static",
+     "subject": "door",
+     "size": "wide"
+    },
+    {
+     "start": 4,
+     "duration": 4,
+     "kind": "static",
+     "subject": "mia",
+     "size": "medium"
+    },
+    {
+     "start": 8,
+     "duration": 4,
+     "kind": "orbit",
+     "subject": "leo",
+     "size": "full"
+    }
+   ],
+   "dialogue": [
+    {
+     "character": "mia",
+     "start": 5,
+     "duration": 2.4,
+     "text": "Nice balloon. Where is it?"
+    }
+   ],
+   "sounds": [
+    {
+     "sound": "crowd_laugh",
+     "start": 3,
+     "volume": 0.6
+    }
+   ],
+   "transition": {
+    "enter": "cut",
+    "exit": "fade",
+    "seconds": 1
+   }
+  }
+ ]
+}
