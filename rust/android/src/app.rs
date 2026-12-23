@@ -9,13 +9,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use reel_director::{
     agent, compile,
     library::{Library, Query, CATEGORIES},
-    mcp,
+    maps, mcp,
     model::{Avatar, Project, Rig},
     net::{Assets, Http, Web},
     phone::Phone,
     place, roblox, sets, signin,
     tools::{adopt_animations, Permissions, Studio},
-    tunes, validate, view,
+    textures, tunes, validate, vfx, view,
     voice::{self, Voices},
     web::{self, Browser, Search},
 };
@@ -347,6 +347,7 @@ fn subject(tool: &str, args: &Value) -> Option<(String, String)> {
         "create_character" => (compile::LINEUP.into(), of("character", "id")),
         "build_object" | "edit_object" => (scene, of("object", "id")),
         "place_character" | "move_character" | "apply_animation" => (scene, of("character", "character")),
+        "add_effect" if args["on"].is_string() => (scene, of("character", "on")),
         "edit_place" | "edit_set_part" | "add_camera" | "add_line" | "add_sound" | "add_effect" | "capture_preview" => (scene, String::new()),
         _ => return None,
     })
@@ -784,11 +785,13 @@ impl App {
 
             // What there is to choose from
             "choices" => json!({
-                "environments": sets::IDS.iter().filter_map(|i| sets::build(i)).map(|s| json!({
-                    "id": s.id, "name": s.name, "about": s.about,
+                "environments": sets::all(&lock(&self.open).as_ref().map(|o| o.project.clone()).unwrap_or_default()).map(|s| json!({
+                    "own": !sets::IDS.contains(&s.id.as_str()), "id": s.id, "name": s.name, "about": s.about,
                     "marks": s.marks.iter().map(|m| json!({ "name": m.name, "note": m.note, "seat": m.seat.is_some() })).collect::<Vec<_>>()
                 })).collect::<Vec<_>>(),
                 "materials": sets::MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>(),
+                "scenery": maps::SCENERY.iter().map(|s| json!({ "id": s.0, "about": s.1 })).collect::<Vec<_>>(),
+                "vfx_kinds": vfx::KINDS,
                 "effects": compile::EFFECTS, "moods": compile::MOODS, "transitions": compile::TRANSITIONS,
                 "categories": CATEGORIES.iter().map(|c| c.0).collect::<Vec<_>>(),
                 "sounds": lock(&self.library).sounds, "wardrobe": lock(&self.library).wardrobe,
@@ -927,6 +930,17 @@ impl App {
                 self.live_off()?.open(&bytes)?;
                 Value::Null
             }
+            // An effect going off by itself, before it is in any film: `vfx`,
+            // or `asset_id` and `effect`.
+            "vfx.open" => {
+                let v = self.studio(&Value::Null)?.effect(a, Some("try_vfx"))?;
+                let one = Project { vfx: vec![v.clone()], ..Default::default() };
+                let lost = reel_stage::supply_pictures(&one, &self.cache.join("heard"));
+                self.live_off()?.open(&place::preview_vfx(&v)?)?;
+                json!({ "name": v.name, "by": v.by, "once": v.burst, "seconds": v.seconds, "lost": lost })
+            }
+            // With their pictures, which the director's own tool leaves out.
+            "textures.search" => json!(textures::search(&*self.http, a["text"].as_str().unwrap_or(""), 60)?),
             "engine.close" => {
                 self.live_off()?.close();
                 Value::Null
@@ -990,6 +1004,32 @@ impl App {
                 v.film = a["film"].as_bool().unwrap_or(v.film);
                 v.follow = a["follow"].as_bool().unwrap_or(v.follow);
                 v.snap = a["snap"].as_bool().unwrap_or(v.snap);
+                v.grid = a["grid"].as_f64().map_or(v.grid, |g| g.clamp(0.0, 50.0) as f32);
+                v.angle = a["angle"].as_f64().map_or(v.angle, |g| g.clamp(0.0, 180.0) as f32);
+                if !a["tool"].is_null() {
+                    v.tool = arg(a, "tool")?;
+                }
+                Value::Null
+            }
+            // Something new, where the user is looking.
+            "live.insert" => {
+                let (scene, at, t) = {
+                    let v = lock(&self.engine()?.view);
+                    (v.scene().to_string(), v.spot(), v.time)
+                };
+                if scene == compile::LINEUP {
+                    return Err("there is no scene yet to put it in".into());
+                }
+                let l = lock(&self.library).clone();
+                let id = self.user(|p| view::insert(p, &l, &scene, text(a, "what")?, at, t))?;
+                self.live.tell(|w| w.select = Some(id.clone()));
+                id.into()
+            }
+            // The scene itself: its hour, mood, place and length.
+            "live.stage" => {
+                let scene = lock(&self.engine()?.view).scene().to_string();
+                let l = lock(&self.library).clone();
+                self.user(|p| view::stage(p, &l, &scene, a))?;
                 Value::Null
             }
             "live.edit" => {
@@ -1051,6 +1091,7 @@ impl App {
                     return Err(b.compiled.problems.join("\n"));
                 }
                 reel_stage::supply(&b.compiled, &dir);
+                reel_stage::supply_pictures(&p, &dir);
                 let (sound, lost) = mix::mix(&b.compiled, |u| mix::fetch(&dir, u));
                 let pcm = self.cache.join("export.pcm");
                 save(&pcm, &mix::pcm(&sound))?;

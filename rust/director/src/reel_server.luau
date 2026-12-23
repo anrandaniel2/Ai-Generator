@@ -129,6 +129,7 @@ local function put(model, key, s)
 	end
 	p.Color = rgb(s.col)
 	p.Material = Enum.Material[s.mat]
+	p.MaterialVariant = s.v or ""
 	p.Transparency = s.t
 	p.CastShadow = s.sd
 	if s.l then

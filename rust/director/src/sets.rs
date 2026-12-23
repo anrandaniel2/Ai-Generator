@@ -23,13 +23,13 @@ pub struct Mark {
     pub yaw: f32,
     /// The top of the seat, for marks that are sat on.
     pub seat: Option<f32>,
-    pub note: &'static str,
+    pub note: String,
 }
 
 pub struct Set {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub about: &'static str,
+    pub id: String,
+    pub name: String,
+    pub about: String,
     pub outdoors: bool,
     pub clock: f32,
     pub marks: Vec<Mark>,
@@ -57,6 +57,8 @@ pub struct Piece {
     pub turn: Matrix3,
     pub color: Rgb,
     pub material: u32,
+    /// The project's texture it wears, over `material`.
+    pub texture: String,
     pub form: Form,
     pub transparency: f32,
     pub shadow: bool,
@@ -97,6 +99,7 @@ impl Piece {
             .with_property("CFrame", CFrame::new(Vector3::new(self.c[0], self.c[1], self.c[2]), self.turn))
             .with_property("Color", Color3uint8::new(self.color[0], self.color[1], self.color[2]))
             .with_property("Material", Enum::from_u32(self.material))
+            .with_property("MaterialVariant", self.texture.clone())
             .with_property("TopSurface", Enum::from_u32(0))
             .with_property("BottomSurface", Enum::from_u32(0));
         if self.form != Form::Block {
@@ -185,6 +188,7 @@ pub fn object(o: &Object) -> Vec<Piece> {
                 turn,
                 color: b.color,
                 material: material(&b.material).unwrap_or(mat::PLASTIC),
+                texture: texture(&b.material).into(),
                 form: b.shape,
                 transparency: b.transparency.clamp(0.0, 1.0),
                 shadow: !glow,
@@ -193,6 +197,31 @@ pub fn object(o: &Object) -> Vec<Piece> {
             }
         })
         .collect()
+}
+
+/// A piece as the part of an object it could be, about the same point.
+pub fn brick(p: &Piece) -> Brick {
+    let (mut s, mut m) = (p.s, p.turn);
+    if p.form == Form::Cylinder {
+        let lie = Matrix3::new(Vector3::new(0.0, 1.0, 0.0), Vector3::new(-1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+        (s, m) = ([s[1], s[0], s[2]], mul3(m, lie));
+    }
+    // around Y, then X, then Z, as `object` puts them together
+    let x = (-m.y.z).clamp(-1.0, 1.0).asin();
+    let (y, z) = if x.cos().abs() > 1e-3 { (m.x.z.atan2(m.z.z), m.y.x.atan2(m.y.y)) } else { ((-m.z.x).atan2(m.x.x), 0.0) };
+    let tenth = |v: f32| (v.to_degrees() * 10.0).round() / 10.0 + 0.0;
+    Brick {
+        name: p.name.clone(),
+        shape: p.form,
+        at: p.c,
+        size: s,
+        turn: [x, y, z].map(tenth),
+        color: p.color,
+        material: worn(p),
+        transparency: p.transparency,
+        light: p.light.map_or(0.0, |l| l.0),
+        text: p.sign.as_ref().map(|s| s.text.clone()).unwrap_or_default(),
+    }
 }
 
 /// Centre and size of the upright box around some parts.
@@ -235,6 +264,12 @@ impl Set {
                 p.c = at;
             }
             p.turn = mul3(yawed(e.yaw), p.turn);
+            if let Some(s) = e.size {
+                p.s = s;
+            }
+            if let Some(t) = e.transparency {
+                p.transparency = t.clamp(0.0, 1.0);
+            }
             if let Some(k) = e.scale {
                 p.s = p.s.map(|v| (v * k).max(0.05));
             }
@@ -246,6 +281,7 @@ impl Set {
             }
             if let Some(m) = e.material.as_deref().and_then(material) {
                 p.material = m;
+                p.texture = texture(e.material.as_deref().unwrap_or("")).into();
             }
             if let (Some(t), Some(s)) = (&e.text, &mut p.sign) {
                 s.text = t.clone();
@@ -269,9 +305,19 @@ impl Set {
     }
 }
 
-/// A built-in set as this project has changed it.
+/// A built-in set or one of the project's maps, as it was made.
+pub fn base(project: &Project, id: &str) -> Option<Set> {
+    build(id).or_else(|| project.maps.iter().find(|m| m.id == id).map(crate::maps::set))
+}
+
+/// Every set this project can play on.
+pub fn all(project: &Project) -> impl Iterator<Item = Set> + '_ {
+    IDS.iter().filter_map(|i| build(i)).chain(project.maps.iter().map(crate::maps::set))
+}
+
+/// The same, as this project has changed it.
 pub fn of(project: &Project, id: &str) -> Option<Set> {
-    let s = build(id)?;
+    let s = base(project, id)?;
     Some(match project.set_edits.get(id) {
         Some(e) => s.edited(e),
         None => s,
@@ -333,7 +379,33 @@ pub const MATERIALS: &[(&str, u32)] = &[
     ("Rubber", 2311),
 ];
 
+const TEXTURE: &str = "texture:";
+
+/// The texture a material's name asks for, or nothing.
+pub fn texture(name: &str) -> &str {
+    name.strip_prefix(TEXTURE).unwrap_or("")
+}
+
+/// A piece's material as it is written in a project.
+pub fn worn(p: &Piece) -> String {
+    if p.texture.is_empty() { material_name(p.material).into() } else { format!("{TEXTURE}{}", p.texture) }
+}
+
+/// What is wrong with a material's name, if anything.
+pub fn no_material(project: &Project, name: &str) -> Option<String> {
+    let t = texture(name);
+    if !t.is_empty() {
+        let has = project.textures.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", ");
+        return (!project.textures.iter().any(|x| x.id == t)).then(|| format!("the texture '{t}' isn't in this project{}; import_texture brings it in", if has.is_empty() { String::new() } else { format!(" (it has {has})") }));
+    }
+    material(name).is_none().then(|| format!("no material called '{name}'; there is: {}, or texture:<id>", MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")))
+}
+
 pub fn material(name: &str) -> Option<u32> {
+    // (a texture goes over one and the same material)
+    if name.starts_with(TEXTURE) {
+        return Some(256);
+    }
     MATERIALS.iter().find(|m| m.0.eq_ignore_ascii_case(name)).map(|m| m.1)
 }
 pub fn material_name(value: u32) -> &'static str {
@@ -341,7 +413,7 @@ pub fn material_name(value: u32) -> &'static str {
 }
 
 /// Enum.Material values.
-mod mat {
+pub(crate) mod mat {
     pub const PLASTIC: u32 = 272;
     pub const NEON: u32 = 288;
     pub const WOOD: u32 = 512;
@@ -363,17 +435,17 @@ mod mat {
     pub const PLASTER: u32 = 2310;
 }
 
-type Rgb = [u8; 3];
+pub(crate) type Rgb = [u8; 3];
 
 #[derive(Default)]
-struct Kit {
-    pieces: Vec<Piece>,
-    marks: Vec<Mark>,
+pub(crate) struct Kit {
+    pub pieces: Vec<Piece>,
+    pub marks: Vec<Mark>,
     blocks: Vec<Block>,
     owners: Vec<(usize, usize)>,
 }
 
-fn upright() -> Matrix3 {
+pub(crate) fn upright() -> Matrix3 {
     CFrame::identity().orientation
 }
 
@@ -382,22 +454,43 @@ pub fn yawed(deg: f32) -> Matrix3 {
     Matrix3::new(Vector3::new(c, 0.0, s), Vector3::new(0.0, 1.0, 0.0), Vector3::new(-s, 0.0, c))
 }
 
+pub(crate) type Turn = Matrix3;
+
+/// Around X: what looks along -Z looks up by so much.
+pub(crate) fn pitched(deg: f32) -> Matrix3 {
+    let (s, c) = deg.to_radians().sin_cos();
+    Matrix3::new(Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, c, -s), Vector3::new(0.0, s, c))
+}
+
+/// Around Z.
+pub(crate) fn rolled(deg: f32) -> Matrix3 {
+    let (s, c) = deg.to_radians().sin_cos();
+    Matrix3::new(Vector3::new(c, -s, 0.0), Vector3::new(s, c, 0.0), Vector3::new(0.0, 0.0, 1.0))
+}
+
 /// Stands a cylinder (whose axis is X) on its end.
-fn on_end() -> Matrix3 {
+pub(crate) fn on_end() -> Matrix3 {
     Matrix3::new(Vector3::new(0.0, -1.0, 0.0), Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0))
 }
 
 impl Kit {
-    fn part(&mut self, folder: &'static str, name: &str, c: [f32; 3], s: [f32; 3], color: Rgb, material: u32, turn: Matrix3) -> &mut Piece {
+    pub fn part(&mut self, folder: &'static str, name: &str, c: [f32; 3], s: [f32; 3], color: Rgb, material: u32, turn: Matrix3) -> &mut Piece {
         let n = self.pieces.iter().filter(|p| p.folder == folder).count();
-        self.pieces.push(Piece { folder, n, name: name.into(), c, s, turn, color, material, form: Form::Block, transparency: 0.0, shadow: true, light: None, sign: None });
+        self.pieces.push(Piece { folder, n, name: name.into(), c, s, turn, color, material, texture: String::new(), form: Form::Block, transparency: 0.0, shadow: true, light: None, sign: None });
         self.pieces.last_mut().unwrap()
     }
     /// Floor that is taken, by the last part when there was one just made.
-    fn block(&mut self, c: [f32; 3], s: [f32; 3]) {
+    pub fn block(&mut self, c: [f32; 3], s: [f32; 3]) {
         // Only what a walking body would hit.
         if c[1] - s[1] / 2.0 < 4.5 && c[1] + s[1] / 2.0 > 0.6 {
             self.blocks.push([c[0] - s[0] / 2.0, c[2] - s[2] / 2.0, c[0] + s[0] / 2.0, c[2] + s[2] / 2.0]);
+        }
+    }
+    /// The floor under the part made last, however it is turned.
+    pub fn takes_floor(&mut self) {
+        if let Some(b) = self.pieces.last().and_then(|p| footprint(p.c, p.turn, p.s)) {
+            self.blocks.push(b);
+            self.owners.push((self.blocks.len() - 1, self.pieces.len() - 1));
         }
     }
     /// The same, for the part made last: the floor frees up if that goes.
@@ -429,7 +522,7 @@ impl Kit {
     fn ball(&mut self, name: &str, c: [f32; 3], across: f32, color: Rgb, material: u32) {
         self.part("Parts", name, c, [across; 3], color, material, upright()).form = Form::Ball;
     }
-    fn light(&mut self, at: [f32; 3], range: f32, brightness: f32, color: Rgb) {
+    pub fn light(&mut self, at: [f32; 3], range: f32, brightness: f32, color: Rgb) {
         let p = self.part("Lights", "Lamp", at, [0.4; 3], color, mat::NEON, upright());
         (p.transparency, p.shadow, p.light) = (1.0, false, Some((range, brightness, color)));
     }
@@ -438,10 +531,10 @@ impl Kit {
         self.part("Parts", name, c, s, color, mat::PLASTIC, upright()).sign = Some(Sign { text: text.into(), ink, back });
     }
     fn mark(&mut self, name: &str, at: [f32; 2], yaw: f32, note: &'static str) {
-        self.marks.push(Mark { name: name.into(), at, yaw, seat: None, note });
+        self.marks.push(Mark { name: name.into(), at, yaw, seat: None, note: note.into() });
     }
     fn seat(&mut self, name: &str, at: [f32; 2], yaw: f32, top: f32, note: &'static str) {
-        self.marks.push(Mark { name: name.into(), at, yaw, seat: Some(top), note });
+        self.marks.push(Mark { name: name.into(), at, yaw, seat: Some(top), note: note.into() });
     }
     fn tree(&mut self, x: f32, z: f32, k: f32) {
         self.pole("Trunk", [x, 5.0 * k, z], 10.0 * k, 1.8 * k, [106, 76, 52], mat::WOOD);
@@ -504,11 +597,11 @@ impl Kit {
             self.seat(&format!("{name}_{n}"), [p[0], p[2]], yaw, 1.95, "on the bench");
         }
     }
-    fn finish(self, id: &'static str, name: &'static str, about: &'static str, outdoors: bool, clock: f32, bounds: Block) -> Set {
+    pub fn finish(self, id: &str, name: &str, about: &str, outdoors: bool, clock: f32, bounds: Block) -> Set {
         Set {
-            id,
-            name,
-            about,
+            id: id.into(),
+            name: name.into(),
+            about: about.into(),
             outdoors,
             clock,
             marks: self.marks,

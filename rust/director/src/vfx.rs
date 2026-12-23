@@ -9,12 +9,182 @@ use rbx_dom_weak::{
     types::{CFrame, Matrix3, Ref, Variant, Vector3},
     ustr, WeakDom,
 };
+use std::collections::BTreeSet;
+use std::sync::{Arc, OnceLock};
+
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::{
     clip,
+    library::words,
+    model::Vfx,
+    net::{Assets, Http},
+    roblox,
     sets::{mul, mul3},
 };
+
+/// The catalogue, made by `tools/make-vfx.py`.
+const LIST: &str = include_str!("../../../library/vfx.json");
+/// What the catalogue is sorted by.
+pub const KINDS: &[&str] = &["fire", "smoke", "impact", "electric", "magic", "aura", "ice", "water", "nature", "party", "emotion"];
+
+#[derive(Debug, Deserialize)]
+struct Source {
+    by: String,
+    url: String,
+    licence: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Ready {
+    pub key: String,
+    pub name: String,
+    pub kind: String,
+    pub tags: String,
+    from: usize,
+    lift: f32,
+    pub burst: bool,
+    pub seconds: f32,
+    pub spec: Value,
+}
+
+#[derive(Deserialize)]
+struct Shelf {
+    sources: Vec<Source>,
+    effects: Vec<Ready>,
+}
+
+fn shelf() -> &'static Shelf {
+    static S: OnceLock<Shelf> = OnceLock::new();
+    S.get_or_init(|| serde_json::from_str(LIST).expect("library/vfx.json"))
+}
+
+impl Ready {
+    /// Whom it is from.
+    pub fn by(&self) -> String {
+        let s = &shelf().sources[self.from];
+        format!("{} ({})", s.by, s.licence)
+    }
+    pub fn url(&self) -> &str {
+        &shelf().sources[self.from].url
+    }
+    /// It as a project keeps it.
+    pub fn taken(&self, id: &str) -> Vfx {
+        Vfx { id: id.into(), name: self.name.clone(), by: self.by(), burst: self.burst, seconds: self.seconds, lift: self.lift, spec: self.spec.clone() }
+    }
+    pub fn brief(&self) -> Value {
+        json!({ "vfx": self.key, "name": self.name, "kind": self.kind, "about": self.tags, "once": self.burst, "seconds": tenth(self.seconds) })
+    }
+}
+
+fn tenth(v: f32) -> f64 {
+    (v as f64 * 10.0).round() / 10.0
+}
+
+pub fn get(key: &str) -> Option<&'static Ready> {
+    shelf().effects.iter().find(|e| e.key == key)
+}
+
+/// The catalogue's effects for some words, best first; all of a kind for none.
+pub fn search(text: &str, kind: &str, limit: usize) -> Vec<&'static Ready> {
+    let stem = |w: &str| if w.len() > 3 { w.trim_end_matches("ing").trim_end_matches('s').trim_end_matches('e').to_string() } else { w.to_string() };
+    let set = |t: &str| words(t).iter().map(|w| stem(w)).collect::<BTreeSet<_>>();
+    let mut asked = set(text);
+    for w in ["effect", "vfx", "particl", "the", "a", "of", "with", "and"] {
+        asked.remove(w);
+    }
+    let mut found: Vec<(f32, &Ready)> = shelf()
+        .effects
+        .iter()
+        .filter(|e| kind.is_empty() || e.kind == kind)
+        .filter_map(|e| {
+            let (name, tags) = (set(&e.name), set(&e.tags));
+            let score: f32 = asked.iter().map(|w| if name.contains(w) { 3.0 } else if tags.contains(w) { 2.0 } else if stem(&e.kind) == *w { 1.0 } else if w.len() > 3 && name.iter().chain(&tags).any(|t| t.starts_with(w.as_str())) { 1.0 } else { 0.0 }).sum();
+            (score > 0.0 || asked.is_empty()).then_some((score, e))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.into_iter().take(limit).map(|f| f.1).collect()
+}
+
+/// How far to stand from an effect to see all of it, and the height to look
+/// at.
+pub fn extent(v: &Vfx) -> (f32, f32) {
+    let num = |v: &Value| v.as_f64().unwrap_or(0.0) as f32;
+    let (mut r, mut top) = (2.0f32, 0.0f32);
+    for h in v.spec.as_array().into_iter().flatten() {
+        let at = [0, 1, 2].map(|i| num(&h["at"][i]));
+        let wide = (0..3).map(|i| num(&h["size"][i])).fold(0.0, f32::max) / 2.0;
+        for m in h["make"].as_array().into_iter().flatten() {
+            let p = &m["p"];
+            let size = p["Size"]["ns"].as_array().into_iter().flatten().map(|k| num(&k[1])).fold(0.0, f32::max) / 2.0;
+            let (life, drag) = (num(&p["Lifetime"]["nr"][1]), num(&p["Drag"]));
+            let (speed, pull) = (num(&p["Speed"]["nr"][1]).abs(), num(&p["Acceleration"]["v3"][1]).min(0.0));
+            // (what falls doesn't get further, what is slowed neither)
+            let mut long = life;
+            if pull < -1.0 {
+                long = long.min(speed / -pull);
+            }
+            if drag > 0.2 {
+                long = long.min(1.4 / drag);
+            }
+            let away = size + wide + speed * long * 0.6;
+            r = r.max(at[0].hypot(at[2]) + away.min(40.0));
+            top = top.max(at[1] + away.min(40.0) * 0.8);
+        }
+    }
+    let r = r.min(30.0);
+    ((r * 2.3 + 3.0).clamp(9.0, 60.0), (v.lift + (top * 0.35).min(9.0)).max(1.5))
+}
+
+/// Reads the effect `n` of a Roblox model as a project keeps it.
+pub fn from_asset(http: &dyn Http, assets: &dyn Assets, asset: u64, n: usize, id: &str) -> Result<Vfx, String> {
+    let all = read(&assets.fetch(asset)?)?;
+    let many = all.len();
+    let (name, spec) = all.into_iter().nth(n).ok_or_else(|| if many == 0 { format!("asset {asset} has no particles, beams or lights in it") } else { format!("asset {asset} has {many} effects, counted from 0") })?;
+    let who = roblox::details(http, asset).ok();
+    let (burst, seconds) = length(&spec);
+    let name = if name.trim().is_empty() || ["Part", "Model", "Attachment"].contains(&name.trim()) { who.as_ref().map_or_else(|| id.to_string(), |d| d.name.clone()) } else { name };
+    Ok(Vfx { id: id.into(), name, by: who.map_or_else(|| format!("Roblox asset {asset}"), |d| format!("{} (Roblox Creator Store {asset})", d.creator)), burst, seconds, lift: 3.0, spec })
+}
+
+/// Effects in the free models of the Creator Store. Only those this account
+/// may read are listed; how many it may not is told.
+pub fn find(http: &dyn Http, assets: &Arc<dyn Assets>, text: &str) -> Result<(Vec<Value>, usize), String> {
+    let mut found: Vec<Value> = Vec::new();
+    for q in [format!("{text} vfx"), format!("{text} particle")] {
+        for m in roblox::search_models(http, &q, 10)? {
+            if !found.iter().any(|f| f["id"] == m["id"]) {
+                found.push(m);
+            }
+        }
+    }
+    let read: Vec<Result<Vec<Value>, String>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = found
+            .iter()
+            .map(|m| {
+                let assets = assets.clone();
+                s.spawn(move || {
+                    let id = m["id"].as_u64().unwrap_or(0);
+                    let all = read(&assets.fetch(id)?)?;
+                    Ok(all
+                        .iter()
+                        .enumerate()
+                        .take(8)
+                        .map(|(i, (name, spec))| {
+                            let (burst, seconds) = length(spec);
+                            json!({ "asset_id": id, "effect": i, "name": if all.len() == 1 { m["name"].clone() } else { json!(format!("{}: {name}", m["name"].as_str().unwrap_or(""))) }, "creator": m["creator"], "once": burst, "seconds": tenth(seconds) })
+                        })
+                        .collect())
+                })
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("unreadable".into()))).collect()
+    });
+    let refused = read.iter().filter(|r| r.is_err()).count();
+    Ok((read.into_iter().flatten().flatten().collect(), refused))
+}
 
 /// What is taken over of each class; anything else in a model stays behind.
 const KEPT: &[(&str, &[&str])] = &[
@@ -65,7 +235,7 @@ fn plain(v: &Variant) -> Option<Value> {
     })
 }
 
-fn frame(dom: &WeakDom, r: Ref) -> CFrame {
+fn stands_at(dom: &WeakDom, r: Ref) -> CFrame {
     match dom.get_by_ref(r).and_then(|i| i.properties.get(&ustr("CFrame"))) {
         Some(Variant::CFrame(c)) => *c,
         _ => CFrame::identity(),
@@ -93,10 +263,10 @@ fn stand(dom: &WeakDom, r: Ref) -> (CFrame, [f32; 3]) {
                     size = [s.x, s.y, s.z].map(|v| v.min(60.0));
                 }
             }
-            return (joined(frame(dom, n.referent()), at), size);
+            return (joined(stands_at(dom, n.referent()), at), size);
         }
         if n.class == "Attachment" || n.class == "Bone" {
-            at = joined(frame(dom, n.referent()), at);
+            at = joined(stands_at(dom, n.referent()), at);
         }
         next = Some(n.parent());
     }
@@ -237,5 +407,83 @@ pub fn read(bytes: &[u8]) -> Result<Vec<(String, Value)>, String> {
             }
             many => return Ok(many.iter().filter_map(|r| Some((dom.get_by_ref(*r)?.name.clone(), spec(&dom, *r)?))).take(150).collect()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Project;
+
+    #[test]
+    fn the_catalogue_is_sound() {
+        let s = shelf();
+        assert!(s.effects.len() > 60, "{}", s.effects.len());
+        let keys: BTreeSet<&str> = s.effects.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys.len(), s.effects.len());
+        for e in &s.effects {
+            assert!(KINDS.contains(&e.kind.as_str()), "{}: {}", e.key, e.kind);
+            assert!(e.from < s.sources.len() && e.seconds > 0.0 && !e.by().is_empty() && e.url().starts_with("https://"), "{}", e.key);
+            assert_eq!(length(&e.spec).0, e.burst, "{}", e.key);
+            let (away, up) = extent(&e.taken("x"));
+            assert!((9.0..=60.0).contains(&away) && up > 0.0, "{}", e.key);
+            // every picture is one that can be had
+            let mut textures = Vec::new();
+            for m in e.spec.as_array().unwrap().iter().flat_map(|h| h["make"].as_array().unwrap()) {
+                textures.extend(m["p"]["Texture"].as_str());
+            }
+            assert!(textures.iter().all(|t| t.starts_with("rbxassetid://") || t.starts_with("kenney:")), "{}", e.key);
+        }
+    }
+
+    #[test]
+    fn what_a_story_needs_is_found() {
+        for (what, key) in [("campfire", "campfire-flames"), ("explosions", "explosion"), ("healing", "healing-glow"), ("portal", "portal"), ("lightning strike", "lightning-strike"), ("hearts", "love-hearts"), ("fog in a graveyard", "ground-fog")] {
+            assert_eq!(search(what, "", 5).first().map(|e| e.key.as_str()), Some(key), "{what}");
+        }
+        assert!(search("", "fire", 50).iter().all(|e| e.kind == "fire"));
+    }
+
+    #[test]
+    fn models_are_read_without_their_scripts() {
+        use rbx_dom_weak::{types::{Attributes, NumberRange}, InstanceBuilder};
+        let mut dom = WeakDom::new(InstanceBuilder::new("DataModel"));
+        let root = dom.root_ref();
+        let mut told = Attributes::new();
+        told.insert("EmitCount".into(), Variant::Float64(12.0));
+        dom.insert(
+            root,
+            InstanceBuilder::new("Part").with_name("Boom").with_property("Size", Vector3::new(1.0, 1.0, 1.0)).with_child(InstanceBuilder::new("Script")).with_child(
+                InstanceBuilder::new("Attachment")
+                    .with_property("CFrame", CFrame::new(Vector3::new(0.0, 2.0, 0.0), CFrame::identity().orientation))
+                    .with_child(InstanceBuilder::new("ParticleEmitter").with_property("Enabled", false).with_property("Lifetime", NumberRange::new(0.5, 0.8)).with_property("Attributes", told)),
+            ),
+        );
+        let mut bytes = Vec::new();
+        rbx_binary::to_writer(&mut bytes, &dom, dom.root().children()).unwrap();
+        let all = read(&bytes).unwrap();
+        assert_eq!((all.len(), all[0].0.as_str()), (1, "Boom"));
+        let spec = &all[0].1;
+        assert_eq!(spec[0]["make"][0]["emit"], 12.0);
+        assert_eq!(length(spec), (true, 0.8));
+        assert!(!spec.to_string().contains("Script"));
+    }
+
+    #[test]
+    fn an_effect_is_played_in_a_scene() {
+        let mut p: Project = crate::compile::tests::project();
+        p.vfx.push(get("explosion").unwrap().taken("boom"));
+        p.scenes[0].effects = serde_json::from_value(json!([{ "kind": "vfx", "vfx": "boom", "start": 2, "at": [3, 4], "every": 3, "duration": 7 }, { "kind": "vfx", "vfx": "boom", "start": 1, "on": "leo", "height": 2 }])).unwrap();
+        let c = crate::compile::compile(&p, &crate::library::tests::library());
+        assert_eq!(c.problems, Vec::<String>::new());
+        let fx = &c.scenes[0].fx;
+        assert_eq!((fx[0].t1, fx[0].p, fx[0].vfx.as_ref().unwrap().every), (9.0, [3.0, 4.0], 3.0));
+        let b = fx[1].vfx.as_ref().unwrap();
+        assert!(b.on == "leo" && b.once && fx[1].t1 > 2.0, "a burst is as long as it is seen");
+        assert!(!b.spec.to_string().contains("kenney:"), "the engine gets numbers");
+        p.scenes[0].effects[0].vfx = "nope".into();
+        p.scenes[0].effects[1].on = "nobody".into();
+        let bad = crate::compile::compile(&p, &crate::library::tests::library()).problems.join("\n");
+        assert!(bad.contains("import_vfx") && bad.contains("nobody"), "{bad}");
     }
 }

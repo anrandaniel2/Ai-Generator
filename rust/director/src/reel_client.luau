@@ -419,11 +419,249 @@ local function spotlight(e)
 	return rigs[e]
 end
 
-local function effects(scene, t, focus)
+-- The project's own particle effects, built from what `vfx.rs` reads.
+
+local FACES = { "Right", "Top", "Back", "Left", "Bottom", "Front" }
+local SIZES = { Size = true, Speed = true, Acceleration = true, Width0 = true, Width1 = true, CurveSize0 = true, CurveSize1 = true, Range = true, ZOffset = true, RiseVelocity = true }
+
+local function painted(r, g, b, tint)
+	if not tint then
+		return Color3.new(r, g, b)
+	end
+	-- (what is nearly white stays the brightest)
+	local v = math.max(r, g, b)
+	local pale = v > 0 and math.min(r, g, b) / v or 0
+	local c = Color3.fromRGB(tint[1], tint[2], tint[3])
+	c = c:Lerp(Color3.new(1, 1, 1), pale * 0.35)
+	return Color3.new(c.R * v, c.G * v, c.B * v)
+end
+
+-- A property from data; lengths grow with the effect.
+local function value(thing, key, v, k, tint)
+	local long = SIZES[key] and k or 1
+	if type(v) == "number" then
+		return v * long
+	elseif type(v) ~= "table" then
+		return v
+	elseif v.e then
+		if key == "EmissionDirection" or key == "Face" then
+			return Enum.NormalId[FACES[v.e + 1] or "Top"]
+		end
+		for _, item in thing[key].EnumType:GetEnumItems() do
+			if item.Value == v.e then
+				return item
+			end
+		end
+		return thing[key]
+	elseif v.v2 then
+		return Vector2.new(v.v2[1], v.v2[2])
+	elseif v.v3 then
+		return Vector3.new(v.v3[1], v.v3[2], v.v3[3]) * long
+	elseif v.rgb then
+		return painted(v.rgb[1], v.rgb[2], v.rgb[3], tint)
+	elseif v.nr then
+		return NumberRange.new(v.nr[1] * long, v.nr[2] * long)
+	elseif v.ns then
+		local keys = {}
+		for i, n in v.ns do
+			keys[i] = NumberSequenceKeypoint.new(n[1], n[2] * long, (n[3] or 0) * long)
+		end
+		return NumberSequence.new(keys)
+	elseif v.cs then
+		local keys = {}
+		for i, n in v.cs do
+			keys[i] = ColorSequenceKeypoint.new(n[1], painted(n[2], n[3], n[4], tint))
+		end
+		return ColorSequence.new(keys)
+	end
+	return nil
+end
+
+local function assemble(e)
+	local v = e.vfx
+	local k = v.s
+	local box = Instance.new("Model")
+	box.Name = "vfx"
+	local r = { box = box, vfx = true, parts = {}, puffs = {}, lamps = {} }
+	local function ghost(size)
+		local p = Instance.new("Part")
+		p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+		p.Transparency = 1
+		p.Size = size
+		return p
+	end
+	for _, h in v.spec do
+		local t = h.turn
+		local at = h.at
+		local offset = t and CFrame.new(at[1] * k, at[2] * k, at[3] * k, t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], t[9]) or CFrame.new(at[1] * k, at[2] * k, at[3] * k)
+		local part = ghost(h.size and Vector3.new(h.size[1], h.size[2], h.size[3]) * k or Vector3.one * 0.2)
+		local point = part
+		if not h.size then
+			point = Instance.new("Attachment")
+			point.Parent = part
+		end
+		table.insert(r.parts, { part, offset })
+		for _, m in h.make do
+			local ok, thing = pcall(Instance.new, m.c)
+			if ok then
+				for key, x in m.p do
+					pcall(function()
+						thing[key] = value(thing, key, x, k, v.tint)
+					end)
+				end
+				if m.c == "Beam" then
+					local a, b = Instance.new("Attachment"), Instance.new("Attachment")
+					b.Position = Vector3.new(m.to[1], m.to[2], m.to[3]) * k
+					a.Parent, b.Parent = part, part
+					thing.Attachment0, thing.Attachment1 = a, b
+					thing.Parent = part
+					table.insert(r.lamps, thing)
+				elseif m.c == "ParticleEmitter" then
+					thing.Enabled = false
+					thing.TimeScale = 0
+					thing.Parent = point
+					table.insert(r.puffs, { thing, m.emit, m.delay or 0, thing.Lifetime.Max })
+				elseif thing:IsA("Light") then
+					thing.Enabled = false
+					thing.Parent = part
+					table.insert(r.lamps, thing)
+				else
+					thing.Enabled = false
+					thing.Parent = part
+					table.insert(r.lamps, thing)
+				end
+			end
+		end
+		part.Parent = box
+	end
+	return r
+end
+
+-- When a burst goes off last at or before `t`, and how often it has.
+local function gone_off(e, delay, t)
+	local first = e.t0 + delay
+	if t < first then
+		return nil, 0
+	end
+	local every = e.vfx.every
+	if every <= 0 then
+		return first, 1
+	end
+	local n = math.floor((math.min(t, e.t1 - 0.05) - first) / every + 1e-4)
+	if n < 0 then
+		return nil, 0
+	end
+	return first + n * every, n + 1
+end
+
+local function sparkle(scene, e, t, playing)
+	local r = rigs[e]
+	local late = e.t1 + (r and r.tail or 0)
+	if t < e.t0 or t > late then
+		if r then
+			r.box:Destroy()
+			rigs[e] = nil
+		end
+		return
+	end
+	if not r then
+		r = assemble(e)
+		r.tail = 0
+		for _, p in r.puffs do
+			r.tail = math.max(r.tail, p[4])
+		end
+		r.at = -1000
+		rigs[e] = r
+	end
+	local v = e.vfx
+	local base = CFrame.new(scene.x + e.p[1], v.y, e.p[2])
+	local still = true
+	if v.on then
+		local actor = actors[v.on]
+		if actor then
+			local up = actor.stand or 3
+			local c = actor.root.CFrame
+			base = c + Vector3.new(0, v.y - up, 0)
+			still = false
+		end
+	end
+	if not still or not r.stood then
+		r.stood = true
+		base *= CFrame.Angles(0, math.rad(v.yaw), 0)
+		for _, p in r.parts do
+			p[1].CFrame = base * p[2]
+		end
+	end
+	if not r.box.Parent then
+		r.box.Parent = workspace
+	end
+	local by = t - r.at
+	local jump = by < 0 or by > 0.35
+	local pace = playing and math.min(workspace:GetAttribute("ReelRate") or 1, 1) or 0
+	if r.pace ~= pace then
+		r.pace = pace
+		for _, p in r.puffs do
+			p[1].TimeScale = pace
+		end
+	end
+	local on = t < e.t1
+	for _, p in r.puffs do
+		local puff, emit, delay, life = p[1], p[2], p[3], p[4]
+		if jump then
+			puff:Clear()
+		end
+		if emit then
+			local last, n = gone_off(e, delay, t)
+			if jump then
+				local every = v.every
+				-- (what is left of the goes before this one, too)
+				local back = every > 0 and math.min(n - 1, math.floor(life / every)) or 0
+				if last and t - last <= life then
+					for i = back, 0, -1 do
+						puff:Emit(math.round(emit * e.k))
+						local ahead = i > 0 and every or t - last
+						if ahead > 0.01 then
+							puff:FastForward(math.round(ahead * 60))
+						end
+					end
+				end
+			elseif n > (p.n or 0) then
+				puff:Emit(math.round(emit * e.k))
+			end
+			p.n = n
+		else
+			if not p.rate then
+				p.rate = puff.Rate
+				puff.Rate = p.rate * e.k
+			end
+			if jump then
+				puff.Enabled = true
+				puff:FastForward(math.round(math.clamp(t - e.t0, 0, life) * 60))
+			end
+			puff.Enabled = on
+		end
+	end
+	local lit = on and (not v.once or v.every > 0 or t - e.t0 < math.min(1, e.t1 - e.t0))
+	for _, l in r.lamps do
+		l.Enabled = lit
+	end
+	r.at = t
+end
+
+local function effects(scene, t, focus, playing)
 	local shake, flash = 0, 0
 	for _, s in scenes do
 		for _, e in s.fx do
 			local on = s == scene and t >= e.t0 and t <= e.t1
+			if e.vfx then
+				if s == scene then
+					sparkle(scene, e, t, playing)
+				elseif rigs[e] then
+					rigs[e].box:Destroy()
+					rigs[e] = nil
+				end
+				continue
+			end
 			local edge = on and math.min(1, (t - e.t0) / 0.3, (e.t1 - t) / 0.3 + 0.01) or 0
 			if e.kind == "shake" then
 				shake += on and edge * e.k or 0
@@ -612,8 +850,11 @@ local function enter(scene)
 			for _, p in m:GetDescendants() do
 				if p:IsA("BasePart") then
 					p.LocalTransparencyModifier = here and 0 or 1
-				elseif p:IsA("Light") or p:IsA("SurfaceGui") then
-					p.Enabled = here
+				elseif p:IsA("Light") or p:IsA("SurfaceGui") or p:IsA("ParticleEmitter") or p:IsA("Beam") or p:IsA("Fire") or p:IsA("Smoke") or p:IsA("Sparkles") then
+					if p:GetAttribute("on") == nil then
+						p:SetAttribute("on", p.Enabled)
+					end
+					p.Enabled = here and p:GetAttribute("on")
 				end
 			end
 		end
@@ -692,10 +933,13 @@ end
 -- Changes while the film is made ----------------------------------------------
 
 -- Holds a thing somewhere else until it is put down: `ReelNudge()` lets go.
-function shared.ReelNudge(model, part, x, y, z, yaw, px, py, pz)
+-- Otherwise studs to move it, degrees around a point, studs its own sides
+-- are longer, and times its size.
+function shared.ReelNudge(model, part, x, y, z, yaw, px, py, pz, gx, gy, gz, times)
 	if not model then
 		for p, was in held and held.parts or {} do
-			p.CFrame = was
+			p.Size = was.size
+			p.CFrame = was.at
 		end
 		held = nil
 		return
@@ -711,14 +955,17 @@ function shared.ReelNudge(model, part, x, y, z, yaw, px, py, pz)
 		local m = workspace.Sets:FindFirstChild(model)
 		for _, p in m and m:GetDescendants() or {} do
 			if p:IsA("BasePart") and (part == "" or p:GetAttribute("k") == part) then
-				held.parts[p] = p.CFrame
+				held.parts[p] = { at = p.CFrame, size = p.Size }
 			end
 		end
 	end
 	local pivot = CFrame.new(px, py, pz)
 	local to = CFrame.new(px + x, py + y, pz + z) * CFrame.Angles(0, math.rad(yaw), 0)
+	local grow = Vector3.new(gx, gy, gz)
 	for p, was in held.parts do
-		p.CFrame = to * pivot:ToObjectSpace(was)
+		local rel = pivot:ToObjectSpace(was.at)
+		p.Size = (was.size + grow) * times
+		p.CFrame = to * (rel - rel.Position + rel.Position * times)
 	end
 end
 
@@ -733,6 +980,21 @@ function shared.ReelApply(text)
 	local job = Http:JSONDecode(text)
 	for id, c in job.clips do
 		clips[id] = c
+	end
+	local service = game:GetService("MaterialService")
+	for _, s in job.stuff do
+		local old = service:FindFirstChild(s.id)
+		if old then
+			old:Destroy()
+		end
+		local m = Instance.new("MaterialVariant")
+		m.Name = s.id
+		m.BaseMaterial = Enum.Material.Plastic
+		m.StudsPerTile = s.studs
+		m.ColorMap = s.color or ""
+		m.NormalMap = s.normal or ""
+		m.RoughnessMap = s.rough or ""
+		m.Parent = service
 	end
 	reel.Title.Value = job.title
 	local old, new = {}, {}
@@ -842,7 +1104,7 @@ local function show(t, playing)
 		fov = tonumber(n[7])
 	end
 	gui.Enabled = not free
-	local shake, flash = effects(scene, lt, look)
+	local shake, flash = effects(scene, lt, look, playing)
 	if shake > 0 and not free then
 		pos += Vector3.new(math.noise(lt * 14, 1), math.noise(lt * 14, 5), math.noise(lt * 14, 9)) * 0.7 * shake
 	end

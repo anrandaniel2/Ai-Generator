@@ -49,8 +49,12 @@ fn unmul(m: Matrix3, v: V) -> V {
 pub enum Kind {
     Character,
     Object,
+    /// One part of an object.
+    Brick,
     /// An imported model.
     Model,
+    /// Where an effect plays.
+    Effect,
     /// A part of the set.
     Part,
 }
@@ -65,9 +69,44 @@ pub struct Item {
     pub s: V,
     pub turn: Matrix3,
     pub yaw: f32,
+    /// What it turns and grows around.
+    pub pivot: V,
+    /// The object it is a part of.
+    pub parent: String,
+    pub form: Form,
+}
+
+/// What the handles do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tool {
+    Select,
+    Move,
+    Scale,
+    Rotate,
+    /// Arrows and ring at once.
+    #[default]
+    Transform,
+}
+
+/// How far a finger has something from where it stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Held {
+    by: V,
+    yaw: f32,
+    /// Studs its own sides are longer.
+    grow: V,
+    /// How much larger it is as a whole; 0 for as it is.
+    more: f32,
 }
 
 impl Item {
+    /// Grows as a whole, not side by side.
+    fn whole(&self) -> bool {
+        !matches!(self.kind, Kind::Part | Kind::Brick)
+    }
+
+
     fn corners(&self) -> [V; 8] {
         std::array::from_fn(|i| {
             let k = |b: usize, s: f32| if i >> b & 1 == 1 { s / 2.0 } else { -s / 2.0 };
@@ -107,6 +146,7 @@ impl Item {
             Some(("object", id)) => (format!("prop:{scene}:{id}"), String::new()),
             Some(("model", id)) => (format!("prop:{scene}:{id}"), String::new()),
             Some(("part", key)) => (set.into(), key.into()),
+            Some(("brick", key)) => key.split_once('#').map(|(o, n)| (format!("prop:{scene}:{o}"), format!("Parts/{n}"))).unwrap_or_default(),
             _ => (String::new(), self.id.trim_start_matches("character:").into()),
         }
     }
@@ -181,6 +221,9 @@ pub struct Nudge {
     pub by: V,
     pub yaw: f32,
     pub pivot: V,
+    /// Studs added to its own sides, and times its size.
+    pub grow: V,
+    pub times: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -190,6 +233,8 @@ enum Grip {
     /// Along one direction, from this far along it.
     Axis(usize, f32),
     Ring(f32),
+    /// One of its own sides, which way that looks, and from how far along.
+    Side(usize, f32, f32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -220,6 +265,10 @@ pub struct View {
     /// The camera goes where the director is working.
     pub follow: bool,
     pub snap: bool,
+    /// What it snaps to: studs and degrees.
+    pub grid: f32,
+    pub angle: f32,
+    pub tool: Tool,
     scenes: Vec<Scene3>,
     scene: String,
     now: Camera,
@@ -227,7 +276,7 @@ pub struct View {
     walk: V,
     selected: String,
     touch: Option<Touch>,
-    held: (V, f32),
+    held: Held,
     /// Let go of, until the film shows the change.
     settling: bool,
     /// Things that just appeared or changed, and how long they still glow.
@@ -253,6 +302,9 @@ impl Default for View {
             film: false,
             follow: true,
             snap: true,
+            grid: 0.25,
+            angle: 15.0,
+            tool: Tool::Transform,
             scenes: vec![],
             scene: String::new(),
             now: c,
@@ -260,7 +312,7 @@ impl Default for View {
             walk: [0.0; 3],
             selected: String::new(),
             touch: None,
-            held: ([0.0; 3], 0.0),
+            held: Held::default(),
             settling: false,
             glow: HashMap::new(),
             time: 0.0,
@@ -308,19 +360,36 @@ impl View {
                 let set = sets::of(project, &r.set);
                 let mut items = Vec::new();
                 for p in set.iter().flat_map(|s| &s.pieces) {
-                    items.push(Item { id: format!("part:{}", p.key()), name: p.name.clone(), kind: Kind::Part, c: p.c, s: p.s, turn: p.turn, yaw: project.set_edits.get(&r.set).and_then(|e| e.get(&p.key())).map_or(0.0, |e| e.yaw) });
+                    items.push(Item { id: format!("part:{}", p.key()), name: p.name.clone(), kind: Kind::Part, c: p.c, s: p.s, turn: p.turn, yaw: project.set_edits.get(&r.set).and_then(|e| e.get(&p.key())).map_or(0.0, |e| e.yaw), pivot: p.c, parent: String::new(), form: p.form });
                 }
                 for o in s.iter().flat_map(|s| &s.objects) {
                     // the box in the object's own directions, then turned
                     let (c, size) = sets::bounds(&sets::object(&Object { at: [0.0; 3], yaw: 0.0, ..o.clone() }));
                     let turn = yawed(o.yaw);
-                    items.push(Item { id: format!("object:{}", o.id), name: if o.name.is_empty() { o.id.clone() } else { o.name.clone() }, kind: Kind::Object, c: add(o.at, mul(turn, c)), s: size, turn, yaw: o.yaw });
+                    items.push(Item { id: format!("object:{}", o.id), name: if o.name.is_empty() { o.id.clone() } else { o.name.clone() }, kind: Kind::Object, c: add(o.at, mul(turn, c)), s: size, turn, yaw: o.yaw, pivot: o.at, parent: String::new(), form: Form::Block });
+                    for (n, (p, b)) in sets::object(o).into_iter().zip(&o.parts).enumerate() {
+                        items.push(Item { id: format!("brick:{}#{n}", o.id), name: p.name, kind: Kind::Brick, c: p.c, s: p.s, turn: p.turn, yaw: b.turn[1], pivot: p.c, parent: format!("object:{}", o.id), form: p.form });
+                    }
                 }
                 for (i, p) in s.iter().flat_map(|s| s.props.iter().enumerate()) {
                     let Some(m) = project.models.iter().find(|m| m.id == p.model) else { continue };
                     let (c, size) = *self.boxes.entry(m.file.clone()).or_insert_with(|| file_box(&dir.join(&m.file)).unwrap_or(([0.0, 1.0, 0.0], [2.0; 3])));
                     let turn = yawed(p.yaw);
-                    items.push(Item { id: format!("model:{}#{i}", p.model), name: m.name.clone(), kind: Kind::Model, c: add(p.at, mul(turn, c)), s: size, turn, yaw: p.yaw });
+                    items.push(Item { id: format!("model:{}#{i}", p.model), name: m.name.clone(), kind: Kind::Model, c: add(p.at, mul(turn, c)), s: size, turn, yaw: p.yaw, pivot: p.at, parent: String::new(), form: Form::Block });
+                }
+                // Effects that have a place; `fx` is in step with them as
+                // long as nothing is wrong.
+                let effects = s.iter().flat_map(|s| s.effects.iter()).enumerate().filter(|_| s.is_some_and(|s| s.effects.len() == r.fx.len()));
+                for (i, e) in effects.filter(|(_, e)| PLACED.contains(&e.kind.as_str())) {
+                    let f = &r.fx[i];
+                    let on = r.actors.iter().find(|a| a.id == e.on).map(|a| a.motion.position(e.start));
+                    let [x, z] = on.unwrap_or(f.p);
+                    let c = [x, f.vfx.as_ref().map_or(1.5, |b| b.y).max(0.3), z];
+                    let name = match project.vfx.iter().find(|v| v.id == e.vfx) {
+                        Some(v) => v.name.clone(),
+                        None => e.kind.clone(),
+                    };
+                    items.push(Item { id: format!("effect:{i}"), name, kind: Kind::Effect, c, s: [1.6; 3], turn: yawed(e.yaw), yaw: e.yaw, pivot: c, parent: String::new(), form: Form::Block });
                 }
                 let people = r
                     .actors
@@ -338,7 +407,7 @@ impl View {
         self.revision += 1;
         self.settling = false;
         if !matches!(self.touch, Some(Touch::Hold(_))) {
-            self.held = ([0.0; 3], 0.0);
+            self.held = Held::default();
         }
         if self.at().is_none() || self.scene == compile::LINEUP && self.scenes[0].id != compile::LINEUP {
             if let Some(id) = self.scenes.first().map(|s| s.id.clone()) {
@@ -354,7 +423,7 @@ impl View {
             let fresh: Vec<String> = s
                 .items
                 .iter()
-                .filter(|i| before.get(&i.id) != Some(*i))
+                .filter(|i| i.kind != Kind::Brick && before.get(&i.id) != Some(*i))
                 .map(|i| i.id.clone())
                 .chain(s.people.iter().filter(|p| !people.contains(&p.0)).map(|p| format!("character:{}", p.0)))
                 .collect();
@@ -385,7 +454,7 @@ impl View {
         self.selected.clear();
         self.glow.clear();
         self.touch = None;
-        self.held = ([0.0; 3], 0.0);
+        self.held = Held::default();
         self.jump = Some(0.0);
         self.time = 0.0;
         self.revision += 1;
@@ -412,7 +481,7 @@ impl View {
         let seat = p.3.seats.iter().find(|s| t >= s[0] - 0.1 && t <= s[1]).map(|s| s[2]);
         let (low, tall) = seat.map_or((0.0, p.2[1]), |h| (h * 0.2, p.2[1] * 0.62 + h * 0.8));
         let yaw = p.3.facing(t);
-        Item { id: format!("character:{}", p.0), name: p.1.clone(), kind: Kind::Character, c: [at[0], low + tall / 2.0, at[1]], s: [p.2[0], tall, p.2[2]], turn: yawed(yaw), yaw }
+        Item { id: format!("character:{}", p.0), name: p.1.clone(), kind: Kind::Character, c: [at[0], low + tall / 2.0, at[1]], s: [p.2[0], tall, p.2[2]], turn: yawed(yaw), yaw, pivot: [at[0], 0.0, at[1]], parent: String::new(), form: Form::Block }
     }
 
     pub fn item(&self, id: &str) -> Option<Item> {
@@ -426,16 +495,55 @@ impl View {
     /// The selected thing where the finger has it.
     fn in_hand(&self) -> Option<Item> {
         let mut i = self.item(&self.selected)?;
-        i.c = add(i.c, self.held.0);
-        i.turn = sets::mul3(yawed(self.held.1), i.turn);
+        let h = &self.held;
+        let away = by(sub(i.c, i.pivot), 1.0 + h.more);
+        i.c = add(add(i.pivot, mul(yawed(h.yaw), away)), h.by);
+        i.pivot = add(i.pivot, h.by);
+        i.turn = sets::mul3(yawed(h.yaw), i.turn);
+        i.s = by(add(i.s, h.grow), 1.0 + h.more);
         Some(i)
+    }
+
+    /// The object whose parts can be taken one by one: the selected one, or
+    /// the one the selected part belongs to.
+    fn opened(&self) -> String {
+        match self.selected.split_once(':') {
+            Some(("object", _)) => self.selected.clone(),
+            Some(("brick", key)) => format!("object:{}", key.split('#').next().unwrap_or("")),
+            _ => String::new(),
+        }
+    }
+
+    /// Where something new goes: what the middle of the picture shows.
+    pub fn spot(&self) -> V {
+        let dir = self.now.ray([0.5, 0.5], 1.0);
+        let floor = if dir[1] < -0.02 { self.now.pos[1] / -dir[1] } else { f32::MAX };
+        let hit = self.at().into_iter().flat_map(|s| &s.items).filter(|i| !i.ground() && !matches!(i.kind, Kind::Object | Kind::Effect)).filter_map(|i| Some((i.hit(self.now.pos, dir)?, i))).min_by(|a, b| a.0.total_cmp(&b.0));
+        let mut p = match hit {
+            Some((d, i)) if d < floor.min(80.0) => {
+                let p = add(self.now.pos, by(dir, d));
+                let top = i.c[1] + sets::reach(i.turn, i.s)[1];
+                // on top of it, or in front of it
+                if p[1] > top - 0.2 { [p[0], top, p[2]] } else { [p[0] - dir[0] * 2.0, 0.0, p[2] - dir[2] * 2.0] }
+            }
+            _ => {
+                let p = add(self.now.pos, by(dir, floor.min(40.0)));
+                [p[0], 0.0, p[2]]
+            }
+        };
+        if let Some(s) = self.at().filter(|s| !s.outdoors) {
+            p = [p[0].clamp(s.bounds[0], s.bounds[2]), p[1], p[2].clamp(s.bounds[1], s.bounds[3])];
+        }
+        [(p[0] * 2.0).round() / 2.0, round(p[1].max(0.0)), (p[2] * 2.0).round() / 2.0]
     }
 
     pub fn pick(&self, at: [f32; 2], aspect: f32) -> Option<Item> {
         let s = self.at()?;
         let dir = self.now.ray(at, aspect);
         let mut best: Option<(f32, Item)> = None;
-        for i in s.items.iter().filter(|i| !i.ground()).cloned().chain(s.people.iter().map(|p| Self::person(p, self.time))) {
+        let open = self.opened();
+        // An object is taken as one until it is selected, then part by part.
+        for i in s.items.iter().filter(|i| !i.ground() && if i.kind == Kind::Brick { i.parent == open } else { i.id != open }).cloned().chain(s.people.iter().map(|p| Self::person(p, self.time))) {
             if let Some(d) = i.hit(self.now.pos, dir) {
                 // someone in a chair comes before the chair
                 let d = if i.kind == Kind::Character { d - 1.2 } else { d };
@@ -449,7 +557,7 @@ impl View {
 
     pub fn select(&mut self, id: &str) {
         self.selected = if self.item(id).is_some() { id.into() } else { String::new() };
-        self.held = ([0.0; 3], 0.0);
+        self.held = Held::default();
         self.revision += 1;
     }
 
@@ -508,35 +616,56 @@ impl View {
             let q = self.now.local(p);
             (q[2] > 0.1).then(|| Camera::screen(q, aspect))
         };
-        for (k, _) in AXES.iter().enumerate().filter(|a| a.0 != 1 || i.kind != Kind::Character) {
+        if self.tool == Tool::Select {
+            return None;
+        }
+        if self.tool == Tool::Scale && i.kind != Kind::Model {
+            let near = self.sides(&i).into_iter().filter_map(|(k, w, p)| Some((Self::near(on(p)?, at, aspect), k, w))).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, k, w)) = near.filter(|n| n.0 < 0.045) {
+                return Some(Grip::Side(k, w, self.along(&i, Self::out(&i, k, w), at, aspect)?));
+            }
+        }
+        let moves = matches!(self.tool, Tool::Move | Tool::Transform);
+        for (k, _) in AXES.iter().enumerate().filter(|a| moves && (a.0 != 1 || i.kind != Kind::Character)) {
             let mut d = [0.0; 3];
             d[k] = 1.0;
             for step in 3..=11 {
                 if on(add(i.c, by(d, l * step as f32 / 10.0))).is_some_and(|p| Self::near(p, at, aspect) < 0.035) {
-                    return Some(Grip::Axis(k, self.along(&i, k, at, aspect)?));
+                    return Some(Grip::Axis(k, self.along(&i, d, at, aspect)?));
                 }
             }
         }
-        for a in 0..48 {
+        for a in 0..if matches!(self.tool, Tool::Rotate | Tool::Transform) { 48 } else { 0 } {
             let (s, c) = (a as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
             if on(add(i.c, [s * l * 0.7, 0.0, c * l * 0.7])).is_some_and(|p| Self::near(p, at, aspect) < 0.028) {
                 return Some(Grip::Ring(self.around(&i, at, aspect)?));
             }
         }
         let hit = self.pick(at, aspect)?;
-        if hit.id != i.id {
+        if !moves || hit.id != i.id && hit.parent != i.id {
             return None;
         }
         let dir = self.now.ray(at, aspect);
-        let p = add(self.now.pos, by(dir, i.hit(self.now.pos, dir)?));
+        let p = add(self.now.pos, by(dir, hit.hit(self.now.pos, dir)?));
         Some(Grip::Floor(p))
     }
 
-    /// How far along an axis through the item the ray passes closest.
-    fn along(&self, i: &Item, axis: usize, at: [f32; 2], aspect: f32) -> Option<f32> {
-        let d = self.now.ray(at, aspect);
+    /// The way one of its own sides looks.
+    fn out(i: &Item, k: usize, way: f32) -> V {
         let mut a = [0.0; 3];
-        a[axis] = 1.0;
+        a[k] = way;
+        mul(i.turn, a)
+    }
+
+    /// The handles on its sides: which, which way, and where.
+    fn sides(&self, i: &Item) -> Vec<(usize, f32, V)> {
+        let l = self.reach(i) * 0.35;
+        (0..3).flat_map(|k| [1.0, -1.0].map(|w| (k, w, add(i.c, by(Self::out(i, k, w), i.s[k] / 2.0 + l))))).filter(|s| s.0 != 1 || s.1 > 0.0 || i.kind != Kind::Character).collect()
+    }
+
+    /// How far along a line through the item the ray passes closest.
+    fn along(&self, i: &Item, a: V, at: [f32; 2], aspect: f32) -> Option<f32> {
+        let d = self.now.ray(at, aspect);
         let w = sub(i.c, self.now.pos);
         let b = dot(a, d);
         let den = 1.0 - b * b;
@@ -559,7 +688,7 @@ impl View {
         self.idle = 0.0;
         match (phase, self.touch) {
             ("down", _) => {
-                self.held = ([0.0; 3], 0.0);
+                self.held = Held::default();
                 self.touch = Some(self.grip(at, aspect).map_or(Touch::Look(at, 0.0), Touch::Hold));
                 None
             }
@@ -573,20 +702,38 @@ impl View {
             }
             ("move", Some(Touch::Hold(g))) => {
                 let i = self.item(&self.selected)?;
-                let snap = |v: f32, to: f32| if self.snap { (v / to).round() * to } else { v };
+                let snap = |v: f32, to: f32| if self.snap && to > 0.0 { (v / to).round() * to } else { v };
                 match g {
                     Grip::Floor(p) => {
                         let q = self.on_floor(p[1], at, aspect)?;
-                        self.held.0 = [snap(q[0] - p[0], 0.25), 0.0, snap(q[2] - p[2], 0.25)];
+                        self.held.by = [snap(q[0] - p[0], self.grid), 0.0, snap(q[2] - p[2], self.grid)];
                     }
                     Grip::Axis(k, from) => {
-                        let d = (self.along(&i, k, at, aspect)? - from).clamp(-300.0, 300.0);
-                        self.held.0 = [0.0; 3];
-                        self.held.0[k] = snap(d, 0.25);
+                        let mut a = [0.0; 3];
+                        a[k] = 1.0;
+                        let d = (self.along(&i, a, at, aspect)? - from).clamp(-300.0, 300.0);
+                        self.held.by = by(a, snap(d, self.grid));
                     }
                     Grip::Ring(from) => {
                         let d = (self.around(&i, at, aspect)? - from + 540.0).rem_euclid(360.0) - 180.0;
-                        self.held.1 = snap(d, 15.0);
+                        self.held.yaw = snap(d, self.angle);
+                    }
+                    Grip::Side(k, w, from) => {
+                        let out = Self::out(&i, k, w);
+                        let d = (self.along(&i, out, at, aspect)? - from).clamp(-300.0, 300.0);
+                        if i.whole() {
+                            let half = (i.s[k] / 2.0).max(0.5);
+                            self.held.more = snap(d / half, 0.05).clamp(-0.9, 9.0);
+                        } else {
+                            let g = snap(d, self.grid).max(0.05 - i.s[k]);
+                            self.held.grow = match i.form {
+                                Form::Ball => [g; 3],
+                                // (its axis is X)
+                                Form::Cylinder if k > 0 => [0.0, g, g],
+                                _ => [0, 1, 2].map(|n| if n == k { g } else { 0.0 }),
+                            };
+                            self.held.by = by(out, g / 2.0);
+                        }
                     }
                 }
                 None
@@ -602,16 +749,22 @@ impl View {
             }
             ("up", Some(Touch::Hold(_))) => {
                 self.touch = None;
-                let (d, yaw) = self.held;
-                if len(d) < 0.01 && yaw.abs() < 0.1 {
+                let h = self.held;
+                let i = self.item(&self.selected)?;
+                if len(h.by) < 0.01 && h.yaw.abs() < 0.1 && len(h.grow) < 0.01 && h.more.abs() < 0.005 {
+                    self.held = Held::default();
+                    // A tap on what is selected goes one deeper.
+                    if let Some(b) = self.pick(at, aspect).filter(|b| b.parent == self.opened() && b.kind == Kind::Brick) {
+                        self.select(&b.id);
+                    }
                     return None;
                 }
                 self.settling = true;
-                Some(Edit { by: Some(d), turn: Some(yaw), ..Default::default() })
+                Some(Edit { by: Some(h.by), turn: Some(h.yaw), scale: (h.more != 0.0).then_some(1.0 + h.more), size: (h.grow != [0.0; 3]).then(|| add(i.s, h.grow)), ..Default::default() })
             }
             _ => {
                 self.touch = None;
-                self.held = ([0.0; 3], 0.0);
+                self.held = Held::default();
                 None
             }
         }
@@ -620,7 +773,7 @@ impl View {
     /// The change couldn't be made: back where it was.
     pub fn put_back(&mut self) {
         self.settling = false;
-        self.held = ([0.0; 3], 0.0);
+        self.held = Held::default();
     }
 
     /// Two fingers: slides the camera and moves it closer.
@@ -694,9 +847,10 @@ impl View {
             *v -= dt;
             *v > 0.0
         });
-        if let Some(i) = self.item(&self.selected).filter(|_| self.held != ([0.0; 3], 0.0)) {
+        if let Some(i) = self.item(&self.selected).filter(|i| self.held != Held::default() && i.kind != Kind::Effect) {
             let (model, part) = i.place(&scene, &set);
-            eye.nudge = Some(Nudge { model, part, by: self.held.0, yaw: self.held.1, pivot: add(i.c, [x, 0.0, 0.0]) });
+            let h = &self.held;
+            eye.nudge = Some(Nudge { model, part, by: h.by, yaw: h.yaw, pivot: add(i.pivot, [x, 0.0, 0.0]), grow: h.grow, times: 1.0 + h.more });
         }
         if self.film {
             return eye;
@@ -713,14 +867,27 @@ impl View {
                 self.cage(&grown, [120, 235, 200, (230.0 * k.sqrt()) as u8], 2.6, aspect, &mut eye.lines);
             }
         }
+        // An effect is seen only while it plays: its place always.
+        for i in self.at().into_iter().flat_map(|s| &s.items).filter(|i| i.kind == Kind::Effect && i.id != self.selected) {
+            self.cage(&Item { s: [0.7; 3], turn: sets::mul3(yawed(45.0), i.turn), ..i.clone() }, [196, 140, 255, 220], 2.2, aspect, &mut eye.lines);
+        }
         if let Some(i) = self.in_hand() {
-            self.cage(&Item { s: i.s.map(|v| v + 0.12), ..i.clone() }, [255, 255, 255, 235], 2.6, aspect, &mut eye.lines);
+            self.cage(&Item { s: i.s.map(|v| v + 0.12), ..i.clone() }, [51, 153, 255, 255], 3.0, aspect, &mut eye.lines);
             let l = self.reach(&i);
             let grip = match self.touch {
                 Some(Touch::Hold(g)) => Some(g),
                 _ => None,
             };
-            for (k, color) in AXES.iter().enumerate().filter(|a| a.0 != 1 || i.kind != Kind::Character) {
+            if self.tool == Tool::Scale && i.kind != Kind::Model {
+                for (k, w, p) in self.sides(&i) {
+                    let color = if matches!(grip, Some(Grip::Side(a, b, _)) if a == k && b == w) { LIT } else { AXES[k] };
+                    let foot = add(i.c, by(Self::out(&i, k, w), i.s[k] / 2.0));
+                    self.line(foot, p, color, 3.0, aspect, &mut eye.lines);
+                    self.cage(&Item { c: p, s: [l * 0.13; 3], ..i.clone() }, color, 5.0, aspect, &mut eye.lines);
+                }
+            }
+            let moves = matches!(self.tool, Tool::Move | Tool::Transform);
+            for (k, color) in AXES.iter().enumerate().filter(|a| moves && (a.0 != 1 || i.kind != Kind::Character)) {
                 let mut d = [0.0; 3];
                 d[k] = 1.0;
                 let color = if matches!(grip, Some(Grip::Axis(g, _)) if g == k) { LIT } else { *color };
@@ -736,7 +903,7 @@ impl View {
                 add(i.c, [s * l * 0.7, 0.0, c * l * 0.7])
             };
             let color = if matches!(grip, Some(Grip::Ring(_))) { LIT } else { [255, 214, 102, 230] };
-            for a in 0..32 {
+            for a in 0..if matches!(self.tool, Tool::Rotate | Tool::Transform) { 32 } else { 0 } {
                 self.line(ring(a), ring(a + 1), color, 3.6, aspect, &mut eye.lines);
             }
         }
@@ -774,19 +941,22 @@ impl View {
         let Some(s) = self.at() else { return json!([]) };
         let people = s.people.iter().map(|p| Self::person(p, self.time));
         let rank = |k: Kind| match k {
-            Kind::Object => 0,
+            Kind::Object | Kind::Brick => 0,
             Kind::Model => 1,
-            _ => 2,
+            Kind::Effect => 2,
+            _ => 3,
         };
         let mut things: Vec<&Item> = s.items.iter().collect();
         things.sort_by_key(|i| rank(i.kind));
-        people.chain(things.into_iter().cloned()).map(|i| json!({ "id": i.id, "name": i.name, "kind": i.kind })).collect()
+        people.chain(things.into_iter().cloned()).map(|i| json!({ "id": i.id, "name": i.name, "kind": i.kind, "parent": i.parent, "form": i.form })).collect()
     }
 
     /// What the app shows around the picture.
     pub fn state(&self, project: &Project) -> Value {
         json!({
-            "scene": self.scene, "revision": self.revision, "film": self.film, "follow": self.follow, "snap": self.snap,
+            "scene": self.scene, "revision": self.revision, "film": self.film, "follow": self.follow, "snap": self.snap, "grid": self.grid, "angle": self.angle, "tool": self.tool,
+            "set": self.at().map_or("", |s| &s.set),
+            "stage": project.scene(&self.scene).map(|s| json!({ "clock": s.clock.or_else(|| sets::base(project, &s.environment).map(|e| e.clock)), "mood": s.mood, "title": s.title })),
             "time": self.time, "length": self.at().map_or(0.0, |s| s.dur),
             "scenes": self.scenes.iter().map(|s| json!({ "id": s.id, "title": if s.title.is_empty() { &s.id } else { &s.title } })).collect::<Vec<_>>(),
             "holding": matches!(self.touch, Some(Touch::Hold(_))) || self.settling,
@@ -798,12 +968,13 @@ impl View {
 fn describe(project: &Project, v: &View, i: &Item) -> Value {
     let s = v.at().unwrap();
     let at = i.c.map(|v| (v * 100.0).round() / 100.0);
-    let mut out = json!({ "id": i.id, "name": i.name, "kind": i.kind, "at": at, "yaw": (i.yaw + v.held.1).round(), "size": i.s.map(|v| (v * 100.0).round() / 100.0) });
+    let mut out = json!({ "id": i.id, "name": i.name, "kind": i.kind, "at": at, "yaw": (i.yaw + v.held.yaw).round(), "parent": i.parent, "form": i.form, "size": i.s.map(|v| (v * 100.0).round() / 100.0) });
     match i.id.split_once(':') {
         Some(("part", key)) => {
             if let Some(p) = sets::of(project, &s.set).and_then(|t| t.pieces.into_iter().find(|p| p.key() == key)) {
                 out["color"] = json!(p.color);
-                out["material"] = sets::material_name(p.material).into();
+                out["material"] = sets::worn(&p).into();
+                out["transparency"] = json!(p.transparency);
                 if let Some(w) = p.sign {
                     out["text"] = w.text.into();
                 }
@@ -814,9 +985,37 @@ fn describe(project: &Project, v: &View, i: &Item) -> Value {
             if let Some(o) = project.scene(&s.id).and_then(|s| s.objects.iter().find(|o| o.id == id)) {
                 out["scale"] = json!(o.scale);
                 out["parts"] = o.parts.len().into();
+                out["solid"] = o.solid.into();
                 if let Some(b) = o.parts.iter().max_by(|a, b| (a.size[0] * a.size[1] * a.size[2]).total_cmp(&(b.size[0] * b.size[1] * b.size[2]))) {
                     out["color"] = json!(b.color);
                     out["material"] = b.material.clone().into();
+                }
+            }
+        }
+        Some(("brick", key)) => {
+            if let Some(b) = key.split_once('#').and_then(|(o, n)| project.scene(&s.id)?.objects.iter().find(|x| x.id == o)?.parts.get(n.parse::<usize>().ok()?)) {
+                out["color"] = json!(b.color);
+                out["material"] = b.material.clone().into();
+                out["transparency"] = json!(b.transparency);
+                out["light"] = json!(b.light);
+                out["turn"] = json!(b.turn);
+                out["text"] = b.text.clone().into();
+            }
+        }
+        Some(("model", key)) => {
+            if let Some(p) = key.rsplit_once('#').and_then(|k| project.scene(&s.id)?.props.get(k.1.parse::<usize>().ok()?)) {
+                out["anchored"] = p.anchored.into();
+            }
+        }
+        Some(("effect", n)) => {
+            if let Some(e) = n.parse::<usize>().ok().and_then(|n| project.scene(&s.id)?.effects.get(n)) {
+                out["start"] = json!(e.start);
+                out["duration"] = json!(e.duration);
+                if e.kind == "vfx" {
+                    out["scale"] = json!(e.scale);
+                    out["every"] = json!(e.every);
+                    out["on"] = e.on.clone().into();
+                    out["color"] = json!(e.color.unwrap_or([255, 255, 255]));
                 }
             }
         }
@@ -840,6 +1039,19 @@ pub struct Edit {
     pub turn: Option<f32>,
     /// Times its size.
     pub scale: Option<f32>,
+    /// A part's new sides, in its own directions.
+    pub size: Option<V>,
+    /// A brick's new turn around X, Y and Z.
+    pub angles: Option<V>,
+    pub transparency: Option<f32>,
+    pub light: Option<f32>,
+    pub shape: Option<Form>,
+    pub solid: Option<bool>,
+    pub anchored: Option<bool>,
+    /// When an effect starts, how long it lasts and how often it goes off.
+    pub start: Option<f32>,
+    pub duration: Option<f32>,
+    pub every: Option<f32>,
     pub color: Option<[u8; 3]>,
     pub material: Option<String>,
     pub text: Option<String>,
@@ -850,6 +1062,9 @@ pub struct Edit {
     pub duplicate: bool,
 }
 
+/// Effects that play somewhere, not everywhere.
+const PLACED: &[&str] = &["vfx", "dust", "confetti", "sparkles", "spotlight"];
+
 fn round(v: f32) -> f32 {
     (v * 100.0).round() / 100.0
 }
@@ -858,8 +1073,95 @@ fn round(v: f32) -> f32 {
 /// show: someone who has walked somewhere by then is moved there, not where
 /// they started. Answers the id to select next.
 pub fn change(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: &Edit) -> Result<String, String> {
+    checked(project, lib, scene, |p| make(p, lib, scene, id, t, e))
+}
+
+/// A name nobody in the list has yet.
+fn free(list: &[Object], like: &str) -> String {
+    let stem = like.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('_').to_string();
+    std::iter::once(stem.clone()).chain((2..).map(|n| format!("{stem}_{n}"))).find(|n| !list.iter().any(|o| o.id == *n)).unwrap()
+}
+
+/// Puts something new into a scene: `part:block`, `scenery:tree`,
+/// `model:<id>`, `vfx:<id>`, `character:<id>`, or `light:`. Answers its id.
+pub fn insert(project: &mut Project, lib: &Library, scene: &str, what: &str, at: V, t: f32) -> Result<String, String> {
+    let (kind, key) = what.split_once(':').ok_or("nothing to put there")?;
+    checked(project, lib, scene, |p| {
+        let brick = |v: Value| serde_json::from_value::<Brick>(v).map_err(|e| e.to_string());
+        let known = p.vfx.iter().find(|v| v.id == key).map(|v| (v.burst, v.seconds));
+        let model = p.models.iter().any(|m| m.id == key);
+        let s = p.scene_mut(scene).ok_or("that scene is gone")?;
+        let mut object = |name: &str, parts: Vec<Brick>| {
+            let id = free(&s.objects, &name.to_lowercase().replace(' ', "_"));
+            s.objects.push(Object { id: id.clone(), name: name.into(), at, yaw: 0.0, scale: 1.0, solid: true, parts });
+            format!("object:{id}")
+        };
+        match kind {
+            "part" => {
+                let size = if key == "ball" { [4.0; 3] } else { [4.0, 2.0, 4.0] };
+                let b = brick(json!({ "shape": key, "at": [0.0, size[1] / 2.0, 0.0], "size": size }))?;
+                Ok(object("Part", vec![b]))
+            }
+            "light" => {
+                let b = brick(json!({ "name": "Light", "shape": "ball", "at": [0.0, 5.0, 0.0], "size": [1, 1, 1], "color": [255, 226, 170], "material": "Neon", "light": 24 }))?;
+                Ok(object("Light", vec![b]))
+            }
+            "scenery" => {
+                let parts = crate::maps::bricks(key).ok_or_else(|| format!("no scenery called '{key}'"))?;
+                let mut name = key.replace('_', " ");
+                name[..1].make_ascii_uppercase();
+                Ok(object(&name, parts))
+            }
+            "model" if model => {
+                s.props.push(Prop { model: key.into(), at, yaw: 0.0, anchored: true });
+                Ok(format!("model:{key}#{}", s.props.len() - 1))
+            }
+            "vfx" => {
+                let (once, seconds) = known.ok_or("that effect isn't in this film")?;
+                // seen now, and over and over while it is being placed
+                let start = if once { t.min((s.duration - seconds).max(0.0)) } else { 0.0 };
+                let e = json!({ "kind": "vfx", "vfx": key, "start": round(start), "duration": if once { 0.0 } else { s.duration }, "at": [at[0], at[2]], "height": at[1] });
+                s.effects.push(serde_json::from_value(e).map_err(|e| e.to_string())?);
+                Ok(format!("effect:{}", s.effects.len() - 1))
+            }
+            "character" => {
+                if s.cast.iter().any(|c| c.character == key) {
+                    return Err("they are in this scene already".into());
+                }
+                s.cast.push(Placement { character: key.into(), at: Spot::Point([at[0], at[2]]), facing: None, face: None });
+                Ok(format!("character:{key}"))
+            }
+            _ => Err(format!("'{what}' can't be put there")),
+        }
+    })
+}
+
+/// Changes what is true of a whole scene.
+pub fn stage(project: &mut Project, lib: &Library, scene: &str, a: &Value) -> Result<(), String> {
+    checked(project, lib, scene, |p| {
+        let there = a["environment"].as_str().map(|e| sets::of(p, e).map(|_| e.to_string()));
+        let s = p.scene_mut(scene).ok_or("that scene is gone")?;
+        if let Some(h) = a["clock"].as_f64() {
+            s.clock = Some(round(h.clamp(0.0, 24.0) as f32));
+        }
+        if let Some(m) = a["mood"].as_str() {
+            s.mood = m.into();
+        }
+        if let Some(t) = a["title"].as_str() {
+            s.title = t.into();
+        }
+        if let Some(e) = there {
+            s.environment = e.ok_or("no such set")?;
+        }
+        Ok(String::new())
+    })
+    .map(|_| ())
+}
+
+/// Makes a change unless it breaks the scene.
+fn checked(project: &mut Project, lib: &Library, scene: &str, f: impl FnOnce(&mut Project) -> Result<String, String>) -> Result<String, String> {
     let before = project.clone();
-    let r = make(project, lib, scene, id, t, e).and_then(|next| {
+    let r = f(project).and_then(|next| {
         let problems = |p: &Project| {
             let mut c = Compiled::default();
             if let Some(s) = p.scene(scene) {
@@ -880,8 +1182,8 @@ pub fn change(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f3
 fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: &Edit) -> Result<String, String> {
     let (kind, key) = id.split_once(':').ok_or("nothing is selected")?;
     let environment = project.scene(scene).ok_or("that scene is gone")?.environment.clone();
-    if let Some(m) = e.material.as_deref().filter(|m| sets::material(m).is_none()) {
-        return Err(format!("no material called '{m}'"));
+    if let Some(why) = e.material.as_deref().and_then(|m| sets::no_material(project, m)) {
+        return Err(why);
     }
     let d = e.by.unwrap_or([0.0; 3]);
     let turn = e.turn.unwrap_or(0.0);
@@ -889,7 +1191,20 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
     let gone = || format!("'{key}' is no longer there");
     match kind {
         "part" => {
-            let base = sets::build(&environment).and_then(|s| s.pieces.into_iter().find(|p| p.key() == key)).ok_or_else(gone)?;
+            if e.duplicate {
+                // A copy of the set's part is the scene's own.
+                let p = sets::of(project, &environment).and_then(|s| s.pieces.into_iter().find(|p| p.key() == key)).ok_or_else(gone)?;
+                let mut b = sets::brick(&p);
+                let low = p.c[1] - sets::reach(p.turn, p.s)[1];
+                let at = [p.c[0] + sets::reach(p.turn, p.s)[0].min(4.0) * 2.0, low, p.c[2]].map(round);
+                b.at = [0.0, p.c[1] - low, 0.0].map(round);
+                let list = &mut project.scene_mut(scene).unwrap().objects;
+                let n = free(list, &p.name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase());
+                let n = if n.is_empty() { free(list, "part") } else { n };
+                list.push(Object { id: n.clone(), name: p.name, at, yaw: 0.0, scale: 1.0, solid: true, parts: vec![b] });
+                return Ok(format!("object:{n}"));
+            }
+            let base = sets::base(project, &environment).and_then(|s| s.pieces.into_iter().find(|p| p.key() == key)).ok_or_else(gone)?;
             let edits = project.set_edits.entry(environment.clone()).or_default();
             if e.reset {
                 edits.remove(key);
@@ -899,6 +1214,12 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
                     p.at = Some(add(p.at.unwrap_or(base.c), d).map(round));
                 }
                 p.yaw = (p.yaw + turn).rem_euclid(360.0);
+                if let Some(s) = e.size {
+                    // (given as it is to look, with an older scaling in it)
+                    let k = p.scale.unwrap_or(1.0);
+                    p.size = Some(s.map(|v| round((v / k).clamp(0.05, 2048.0))));
+                }
+                p.transparency = e.transparency.map(|t| t.clamp(0.0, 1.0)).or(p.transparency);
                 if k != 1.0 {
                     p.scale = Some(round((p.scale.unwrap_or(1.0) * k).clamp(0.05, 20.0)));
                 }
@@ -921,8 +1242,7 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
             }
             if e.duplicate {
                 let mut o = list[i].clone();
-                let stem = key.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('_').to_string();
-                o.id = (2..).map(|n| format!("{stem}_{n}")).find(|n| !list.iter().any(|o| o.id == *n)).unwrap();
+                o.id = free(list, key);
                 o.at[0] += 3.0;
                 let next = format!("object:{}", o.id);
                 list.push(o);
@@ -932,6 +1252,7 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
             o.at = add(o.at, d).map(round);
             o.yaw = (o.yaw + turn).rem_euclid(360.0);
             o.scale = round((o.scale * k).clamp(0.05, 20.0));
+            o.solid = e.solid.unwrap_or(o.solid);
             if let Some(n) = &e.name {
                 o.name = n.clone();
             }
@@ -951,6 +1272,88 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
             }
             Ok(id.into())
         }
+        "brick" => {
+            let (of, n) = key.split_once('#').and_then(|(o, n)| Some((o, n.parse::<usize>().ok()?))).ok_or_else(gone)?;
+            let list = &mut project.scene_mut(scene).unwrap().objects;
+            let i = list.iter().position(|o| o.id == of).ok_or_else(gone)?;
+            let o = &mut list[i];
+            if n >= o.parts.len() {
+                return Err(gone());
+            }
+            if e.delete {
+                o.parts.remove(n);
+                if o.parts.is_empty() {
+                    list.remove(i);
+                    return Ok(String::new());
+                }
+                return Ok(format!("object:{of}"));
+            }
+            if e.duplicate {
+                let mut b = o.parts[n].clone();
+                b.at[0] = round(b.at[0] + b.size[0]);
+                o.parts.push(b);
+                return Ok(format!("brick:{of}#{}", o.parts.len() - 1));
+            }
+            let (yaw, scale) = (o.yaw, o.scale);
+            let b = &mut o.parts[n];
+            b.at = add(b.at, by(unmul(yawed(yaw), d), 1.0 / scale)).map(round);
+            if let Some(s) = e.size {
+                // (a cylinder's length is the engine's X and our Y)
+                let s = if b.shape == Form::Cylinder { [s[1], s[0], s[2]] } else { s };
+                b.size = s.map(|v| round((v / scale).clamp(0.05, 2048.0)));
+            }
+            b.size = b.size.map(|v| round((v * k).max(0.05)));
+            b.turn = e.angles.unwrap_or(b.turn).map(|v| round(v.rem_euclid(360.0)));
+            b.turn[1] = (b.turn[1] + turn).rem_euclid(360.0);
+            b.color = e.color.unwrap_or(b.color);
+            b.shape = e.shape.unwrap_or(b.shape);
+            b.transparency = e.transparency.unwrap_or(b.transparency).clamp(0.0, 1.0);
+            b.light = e.light.unwrap_or(b.light).clamp(0.0, 60.0);
+            if let Some(m) = &e.material {
+                b.material = m.clone();
+            }
+            if let Some(t) = &e.text {
+                b.text = t.clone();
+            }
+            if let Some(n) = &e.name {
+                b.name = n.clone();
+            }
+            Ok(id.into())
+        }
+        "effect" => {
+            let i: usize = key.parse().map_err(|_| gone())?;
+            let mut c = Compiled::default();
+            compile::scene(project, lib, project.scene(scene).unwrap(), 0.0, &mut c);
+            let was = c.scenes.first().and_then(|s| s.fx.get(i)).map(|f| f.p);
+            let s = project.scene_mut(scene).unwrap();
+            let end = s.duration;
+            let f = s.effects.get_mut(i).ok_or_else(gone)?;
+            if e.delete {
+                s.effects.remove(i);
+                return Ok(String::new());
+            }
+            if e.duplicate {
+                let mut f = f.clone();
+                if let (Some(p), true) = (was, f.on.is_empty()) {
+                    f.at = Some(Spot::Point([round(p[0] + 3.0), round(p[1])]));
+                }
+                s.effects.push(f);
+                return Ok(format!("effect:{}", s.effects.len() - 1));
+            }
+            if let (Some(p), true) = (was, f.on.is_empty() && (d[0] != 0.0 || d[2] != 0.0)) {
+                f.at = Some(Spot::Point([round(p[0] + d[0]), round(p[1] + d[2])]));
+            }
+            if f.kind == "vfx" {
+                f.height = round(f.height + d[1]);
+                f.yaw = (f.yaw + turn).rem_euclid(360.0);
+                f.scale = round((f.scale * k).clamp(0.05, 20.0));
+                f.color = e.color.or(f.color);
+                f.every = e.every.map_or(f.every, |v| v.clamp(0.0, 60.0));
+            }
+            f.start = e.start.map_or(f.start, |v| v.clamp(0.0, end));
+            f.duration = e.duration.map_or(f.duration, |v| v.clamp(0.0, end));
+            Ok(id.into())
+        }
         "model" => {
             let i: usize = key.rsplit_once('#').and_then(|k| k.1.parse().ok()).ok_or_else(gone)?;
             let list = &mut project.scene_mut(scene).unwrap().props;
@@ -968,6 +1371,7 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
             }
             p.at = add(p.at, d).map(round);
             p.yaw = (p.yaw + turn).rem_euclid(360.0);
+            p.anchored = e.anchored.unwrap_or(p.anchored);
             Ok(id.into())
         }
         "character" => {
@@ -1199,6 +1603,81 @@ mod tests {
         v.touch("down", [0.5, 0.95], WIDE);
         v.touch("move", [0.7, 0.95], WIDE);
         assert!(v.touch("up", [0.7, 0.95], WIDE).is_none() && v.want.yaw != yaw);
+    }
+
+    #[test]
+    fn an_object_is_taken_apart_and_its_sides_pulled() {
+        let mut p = project();
+        cake(&mut p);
+        let o = &mut p.scenes[0].objects[0];
+        (o.yaw, o.scale) = (90.0, 2.0);
+        o.parts.push(serde_json::from_value(json!({ "shape": "cylinder", "at": [0, 3, 0], "size": [1, 2, 1] })).unwrap());
+        let mut v = look(&p);
+        v.focus("object:cake");
+        for _ in 0..200 {
+            v.step(0.03, v.time, WIDE);
+        }
+        let at = on_screen(&v, [18.0, 2.0, 14.0]);
+        let tap = |v: &mut View| {
+            v.touch("down", at, WIDE);
+            v.touch("up", at, WIDE);
+        };
+        tap(&mut v);
+        assert_eq!(v.selected(), "object:cake");
+        v.tool = Tool::Move;
+        tap(&mut v);
+        assert_eq!(v.selected(), "brick:cake#0");
+        assert_eq!(v.state(&p)["selected"]["parent"], "object:cake");
+        // its side towards +X, which a quarter turn makes its own Z
+        v.tool = Tool::Scale;
+        let i = v.item("brick:cake#0").unwrap();
+        let (k, w, h) = v.sides(&i).into_iter().max_by(|a, b| a.2[0].total_cmp(&b.2[0])).unwrap();
+        assert_eq!(k, 2);
+        v.touch("down", on_screen(&v, h), WIDE);
+        assert!(matches!(v.touch, Some(Touch::Hold(Grip::Side(2, s, _))) if s == w));
+        let to = on_screen(&v, add(h, [2.0, 0.0, 0.0]));
+        v.touch("move", to, WIDE);
+        assert!(v.step(0.03, v.time, WIDE).nudge.unwrap().grow[2] > 1.5);
+        let e = v.touch("up", to, WIDE).unwrap();
+        change(&mut p, &library(), "s1", "brick:cake#0", 0.0, &e).unwrap();
+        let b = &p.scenes[0].objects[0].parts[0];
+        assert!((b.size[2] - 3.0).abs() < 0.2 && b.size[0] == 2.0, "{b:?}");
+        let q = &sets::object(&p.scenes[0].objects[0])[0];
+        assert!((q.c[0] - 19.0).abs() < 0.2 && (q.c[2] - 14.0).abs() < 0.05, "the other side stays: {:?}", q.c);
+        // a cylinder is as tall as it says
+        let tall = Edit { size: Some([8.0, 2.0, 2.0]), ..Default::default() };
+        change(&mut p, &library(), "s1", "brick:cake#1", 0.0, &tall).unwrap();
+        assert_eq!(p.scenes[0].objects[0].parts[1].size, [1.0, 4.0, 1.0]);
+        change(&mut p, &library(), "s1", "brick:cake#1", 0.0, &Edit { delete: true, ..Default::default() }).unwrap();
+        assert_eq!(change(&mut p, &library(), "s1", "brick:cake#0", 0.0, &Edit { delete: true, ..Default::default() }).unwrap(), "");
+        assert!(p.scenes[0].objects.is_empty());
+    }
+
+    #[test]
+    fn new_things_are_put_where_one_looks() {
+        let mut p = project();
+        p.vfx.push(crate::vfx::get("explosion").unwrap().taken("boom"));
+        let v = look(&p);
+        let at = v.spot();
+        assert!(at[1] >= 0.0 && at.iter().all(|x| x.is_finite()));
+        let lib = library();
+        for kind in ["part:block", "part:ball", "part:cylinder", "part:wedge", "light:", "scenery:tree", "scenery:house"] {
+            let id = insert(&mut p, &lib, "s1", kind, at, 0.0).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert!(look(&p).item(&id).is_some(), "{kind}");
+        }
+        assert_eq!(p.scenes[0].objects.iter().map(|o| o.id.as_str()).take(3).collect::<Vec<_>>(), ["part", "part_2", "part_3"]);
+        let id = insert(&mut p, &lib, "s1", "vfx:boom", [2.0, 1.0, 3.0], 4.0).unwrap();
+        assert_eq!(id, format!("effect:{}", p.scenes[0].effects.len() - 1));
+        let e = Edit { by: Some([1.0, 2.0, 0.0]), scale: Some(2.0), start: Some(1.0), ..Default::default() };
+        change(&mut p, &lib, "s1", &id, 0.0, &e).unwrap();
+        let f = p.scenes[0].effects.last().unwrap();
+        assert_eq!((&f.at, f.height, f.scale, f.start), (&Some(Spot::Point([3.0, 3.0])), 3.0, 2.0, 1.0));
+        assert!(insert(&mut p, &lib, "s1", "character:leo", at, 0.0).is_err());
+        assert!(insert(&mut p, &lib, "s1", "vfx:none", at, 0.0).is_err());
+        // a copy of the set's own part looks like it
+        let id = change(&mut p, &lib, "s1", "part:Parts/3", 0.0, &Edit { duplicate: true, ..Default::default() }).unwrap();
+        let (a, b) = (look(&p).item("part:Parts/3").unwrap(), look(&p).item(&id).unwrap());
+        assert!((a.s[0] * a.s[1] * a.s[2] - b.s[0] * b.s[1] * b.s[2]).abs() < 0.1, "{:?} {:?}", a.s, b.s);
     }
 
     #[test]

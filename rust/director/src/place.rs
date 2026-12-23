@@ -108,6 +108,37 @@ fn skeleton(title: &str) -> (WeakDom, Ref, Ref) {
     (WeakDom::new(root), reel_ref, sets_ref)
 }
 
+/// The project's textures as the scripts and places name them.
+pub(crate) fn stuff(project: &Project) -> Vec<Value> {
+    project
+        .textures
+        .iter()
+        .map(|t| {
+            let map = |k: &str| t.maps.contains_key(k).then(|| format!("rbxassetid://{}", crate::textures::number(&t.id, k)));
+            json!({ "id": t.id, "studs": t.studs, "color": map("color"), "normal": map("normal"), "rough": map("rough") })
+        })
+        .collect()
+}
+
+fn add_stuff(dom: &mut WeakDom, project: &Project) {
+    let list = stuff(project);
+    if list.is_empty() {
+        return;
+    }
+    let mut s = InstanceBuilder::new("MaterialService").with_name("MaterialService");
+    for t in list {
+        let mut v = InstanceBuilder::new("MaterialVariant").with_name(t["id"].as_str().unwrap_or("")).with_property("BaseMaterial", Enum::from_u32(256)).with_property("StudsPerTile", t["studs"].as_f64().unwrap_or(8.0) as f32);
+        for (k, p) in [("color", "ColorMap"), ("normal", "NormalMap"), ("rough", "RoughnessMap")] {
+            if let Some(uri) = t[k].as_str() {
+                v = v.with_property(p, ContentId::from(uri));
+            }
+        }
+        s = s.with_child(v);
+    }
+    let root = dom.root_ref();
+    dom.insert(root, s);
+}
+
 fn built_as(p: &Placement) -> String {
     match p.face {
         Some(f) => format!("{}~{f}", p.character),
@@ -219,6 +250,7 @@ fn encode(dom: &WeakDom) -> Result<Vec<u8>, String> {
 pub fn build(project: &Project, lib: &Library, dir: &Path) -> Result<Built, String> {
     let compiled = compile::compile(project, lib);
     let (mut dom, reel, sets_ref) = skeleton(&project.title);
+    add_stuff(&mut dom, project);
     let mut origins = BTreeMap::new();
     for s in &compiled.scenes {
         if origins.contains_key(&s.set) {
@@ -300,6 +332,29 @@ fn import(dom: &mut WeakDom, at: Ref, file: &Path, place: bool) -> Result<(), St
         }
     }
     Ok(())
+}
+
+/// A place with an effect going off over and over next to a person's height,
+/// to see it before it is brought into a film.
+pub fn preview_vfx(v: &Vfx) -> Result<Vec<u8>, String> {
+    let (mut dom, reel, sets_ref) = skeleton("Preview");
+    let at = dom.insert(sets_ref, InstanceBuilder::new("Model").with_name("studio"));
+    for b in sets::build("studio").unwrap().model() {
+        dom.insert(at, b);
+    }
+    let (away, up) = crate::vfx::extent(v);
+    let e = Effect { kind: "vfx".into(), start: 0.0, duration: 600.0, at: None, strength: 1.0, vfx: v.id.clone(), on: String::new(), height: 0.0, yaw: 0.0, scale: 1.0, every: if v.burst { v.seconds + 0.5 } else { 0.0 }, color: None };
+    let scene = json!({
+        "id": "preview", "title": "", "set": "studio", "outdoors": true, "clock": 20.5, "mood": "neutral", "x": 0.0, "t0": 0.0, "dur": 600.0, "actors": [],
+        "cams": [{ "t0": 0.0, "t1": 600.0, "kind": "static", "a": { "p": [0.0, up, 0.0], "yaw": 180.0 }, "dist": away, "angle": 24.0, "height": away * 0.12, "fov": 45.0, "hand": false }],
+        "says": [], "sfx": [], "fx": [{ "kind": "vfx", "t0": 0.0, "t1": 600.0, "p": [0.0, 0.0], "k": 1.0, "vfx": compile::Burst::of(v, &e) }], "enter": "cut", "exit": "cut", "cut": 0.0
+    });
+    dom.insert(reel, text("Cast", "[]".into()));
+    dom.insert(reel, text("Clips", "{}".into()));
+    let scenes = dom.insert(reel, InstanceBuilder::new("Folder").with_name("Scenes"));
+    dom.insert(scenes, text("001", scene.to_string()));
+    dom.insert(reel, text("Title", String::new()));
+    encode(&dom)
 }
 
 /// A place with one figure performing one animation, for the browser. R6 and

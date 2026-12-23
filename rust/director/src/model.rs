@@ -28,6 +28,15 @@ pub struct Project {
     pub animations: Vec<AnimationEntry>,
     /// Models and places imported from files or Roblox.
     pub models: Vec<ImportedModel>,
+    /// Particle effects brought into this project.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vfx: Vec<Vfx>,
+    /// Surfaces downloaded for it; a part wears one as `texture:<id>`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub textures: Vec<Texture>,
+    /// Sets made for this film.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub maps: Vec<Map>,
     pub scenes: Vec<Scene>,
     /// The picture the film is made for.
     pub frame: Frame,
@@ -86,6 +95,11 @@ pub struct PartEdit {
     pub yaw: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<f32>,
+    /// Its size, before `scale`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f32; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transparency: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -402,6 +416,9 @@ pub struct Shot {
     pub fov: f32,
     #[serde(default)]
     pub handheld: bool,
+    /// Studs from the subject, instead of what `size` stands for; 0 for that.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub distance: f32,
 }
 
 fn fov() -> f32 {
@@ -453,14 +470,178 @@ fn volume() -> f32 {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Effect {
     /// `rain`, `snow`, `leaves`, `dust`, `confetti`, `sparkles`, `shake`,
-    /// `flash`, `spotlight`.
+    /// `flash`, `spotlight`, or `vfx` for an effect of the project.
     pub kind: String,
     pub start: f32,
+    #[serde(default)]
     pub duration: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Spot>,
     #[serde(default = "one")]
     pub strength: f32,
+    /// The rest is for `vfx`: which one, by its id in the project.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vfx: String,
+    /// A character it goes along with, instead of `at`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub on: String,
+    /// Studs above the floor, or the feet of who it is on.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub height: f32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub yaw: f32,
+    /// Times its size.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale: f32,
+    /// A burst goes off again after so many seconds; 0 for once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub every: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+}
+
+/// A particle effect, as `vfx.rs` reads it: data, never a script.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Vfx {
+    pub id: String,
+    pub name: String,
+    /// Whom it is from, and where.
+    #[serde(default)]
+    pub by: String,
+    /// It is over after one go.
+    #[serde(default)]
+    pub burst: bool,
+    /// How long one go is to be seen.
+    #[serde(default)]
+    pub seconds: f32,
+    /// How far its middle belongs above the floor.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lift: f32,
+    pub spec: serde_json::Value,
+}
+
+/// A surface from Poly Haven, as image files in the project's folder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Texture {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub by: String,
+    /// How many studs one tile covers.
+    pub studs: f32,
+    /// `color`, `normal` and `rough`, with the address each came from.
+    pub maps: BTreeMap<String, String>,
+}
+
+/// A set made for this film: ground, a room if it is one, scenery by name
+/// and parts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Map {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    /// The floor people can walk on, `[along x, along z]` around the middle.
+    pub size: [f32; 2],
+    pub clock: f32,
+    pub ground: Surface,
+    /// Four walls and a ceiling; without it the map is outdoors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<Room>,
+    pub scenery: Vec<Scenery>,
+    pub parts: Vec<Brick>,
+    pub marks: Vec<MapMark>,
+}
+
+impl Default for Map {
+    fn default() -> Self {
+        Map { id: String::new(), name: String::new(), about: String::new(), size: [120.0, 120.0], clock: 14.0, ground: Surface { color: [108, 156, 80], material: "Grass".into() }, room: None, scenery: vec![], parts: vec![], marks: vec![] }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Surface {
+    #[serde(default = "grey")]
+    pub color: [u8; 3],
+    #[serde(default = "plastic")]
+    pub material: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Room {
+    pub height: f32,
+    pub walls: Surface,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<Surface>,
+    /// How bright its lamps are; 0 for none.
+    pub light: f32,
+    pub openings: Vec<Opening>,
+}
+
+impl Default for Room {
+    fn default() -> Self {
+        Room { height: 13.0, walls: Surface { color: [226, 219, 200], material: "Plaster".into() }, ceiling: None, light: 1.0, openings: vec![] }
+    }
+}
+
+/// A door or window in one of a room's walls.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Opening {
+    /// `north` is -Z, `south` +Z, `east` +X and `west` -X.
+    pub wall: String,
+    /// `door`, `window` or `gap`.
+    pub kind: String,
+    /// Along the wall, from its middle.
+    #[serde(default)]
+    pub at: f32,
+    #[serde(default)]
+    pub width: f32,
+}
+
+/// Something ready-made: a tree, a house, a bench.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scenery {
+    pub kind: String,
+    #[serde(default)]
+    pub at: [f32; 2],
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub yaw: f32,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub scale: f32,
+    /// How many of them, each `step` further on, or strewn over `area`.
+    #[serde(default = "single", skip_serializing_if = "is_single")]
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<[f32; 2]>,
+    /// `[x0, z0, x1, z1]`; marks are left free.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MapMark {
+    pub name: String,
+    pub at: [f32; 2],
+    #[serde(default)]
+    pub yaw: f32,
+    /// The top of a seat, for marks that are sat on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<f32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+fn single() -> u32 {
+    1
+}
+fn is_single(n: &u32) -> bool {
+    *n == 1
+}
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

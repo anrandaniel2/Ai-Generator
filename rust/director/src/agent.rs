@@ -155,6 +155,29 @@ const CRAFT: &[(&[&str], &str)] = &[
 - Write a scene first, then build what stands in it.",
     ),
     (
+        &["create_map"],
+        "Maps:
+- The built-in sets are few. When the story happens somewhere else (a pirate cove, a haunted library, a mountain village, a bedroom of a certain kind), make the place with create_map before you write its scenes. The scenes then use its id as environment and its marks as places.
+- Plan it in your head first: what is seen behind the people, where they come in, where they talk. Give it 5 to 10 marks at least 4 studs clear of everything, each with a yaw, named after what is there ('gate', 'by_the_well').
+- Outdoors: 80 to 200 studs a side. Put the large things (houses, hills, mountains, a row of trees) around the edge so that no shot looks into nothing, and mountains or hills beyond the floor, 150 to 300 studs out. Strew small things with count and area: 20 to 60 trees, tufts of grass, rocks, flowers. Leave the middle to the people. Vary colours a little.
+- A room: set 'room', 20 to 50 studs a side and 10 to 16 high, with at least one door and usually a window. Furnish the walls, not the middle. Lamps are there already; 'light' 0.4 makes it gloomy.
+- 'parts' are for what scenery doesn't have. Everything stands on y 0. A person is 5 studs tall, a door 8, a storey 12.
+- Look at it with preview_map, and mend it with extend_map: bare ground, things in each other, a mark behind a tree. Two rounds are enough.",
+    ),
+    (
+        &["search_textures", "import_texture"],
+        "Textures:
+- Photographed surfaces make a map look real. Search for the material in a word or two ('cobblestone', 'old planks', 'moss', 'plaster wall'), read name and description, import the one that fits, then give the ground, walls or parts the material 'texture:<id>' with the colour [255,255,255]; another colour tints it.
+- Three to six for a map are plenty: ground, walls, roof or floor, one or two for what stands in it. Set 'studs' smaller for small things.",
+    ),
+    (
+        &["search_vfx", "import_vfx"],
+        "Effects:
+- Particle effects sell a moment: a hit, a spell, an explosion, a campfire, an aura, hearts over a head. Find one with search_vfx, look at it with preview_vfx, bring it in with import_vfx, then use add_effect (or 'effects' in write_scene) with kind 'vfx' and its id. Nothing fitting? find_vfx_online.
+- 'once' effects go off at 'start': put that on the exact moment, with a sound at the same time, and for a big one a shake too. The others run for 'duration'. Use 'at' for a place and 'on' for a character. Fit it with scale and color.
+- One or two at a time. A quiet scene needs none.",
+    ),
+    (
         &["capture_preview"],
         "Looking:
 - After a scene is written, call capture_preview with only the scene: you get its storyboard, one frame for each shot. Use 'times' for the moments that matter (somebody arrives, sits, is hit) and 'time' for one larger picture.

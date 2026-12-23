@@ -29,6 +29,7 @@ pub struct Show {
     scenes: Vec<Value>,
     clips: String,
     title: String,
+    stuff: Vec<Value>,
     n: u64,
 }
 
@@ -66,6 +67,9 @@ fn spec(p: &Piece, x: f32) -> Value {
     });
     if t != sets::yawed(0.0) {
         v["r"] = json!([t.x.x, t.x.y, t.x.z, t.y.x, t.y.y, t.y.z, t.z.x, t.z.y, t.z.z].map(r));
+    }
+    if !p.texture.is_empty() {
+        v["v"] = json!(p.texture);
     }
     if let Some((range, bright, color)) = p.light {
         v["l"] = json!([range, bright, color]);
@@ -155,7 +159,8 @@ impl Show {
         let find = |id: u64| project.animation(id).or_else(|| lib.get(id));
         let clips = place::clip_table(c.clips.iter().copied(), find);
         let scenes: Vec<Value> = c.scenes.iter().map(|r| place::scene_json(project, r, self.origins[&r.set])).collect();
-        if !built && clips == self.clips && scenes == self.scenes && project.title == self.title && self.n > 0 {
+        let stuff = place::stuff(project);
+        if !built && clips == self.clips && scenes == self.scenes && project.title == self.title && stuff == self.stuff && self.n > 0 {
             return None;
         }
         self.n += 1;
@@ -172,8 +177,9 @@ impl Show {
                 _ => s.clone(),
             })
             .collect();
-        let apply = json!({ "n": self.n, "title": project.title, "clips": serde_json::from_str::<Value>(&clips).unwrap(), "scenes": list }).to_string();
-        (self.parts, self.props, self.cast, self.scenes, self.clips, self.title) = (parts, props, cast, scenes, clips, project.title.clone());
+        let news = if stuff == self.stuff { json!([]) } else { json!(stuff) };
+        let apply = json!({ "n": self.n, "stuff": news, "title": project.title, "clips": serde_json::from_str::<Value>(&clips).unwrap(), "scenes": list }).to_string();
+        (self.parts, self.props, self.cast, self.scenes, self.clips, self.title, self.stuff) = (parts, props, cast, scenes, clips, project.title.clone(), stuff);
         Some(Update { build: if built { build.to_string() } else { String::new() }, apply, n: self.n })
     }
 }

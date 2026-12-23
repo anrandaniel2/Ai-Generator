@@ -143,6 +143,7 @@ impl Engine {
         let project = own.as_ref().unwrap_or(project);
         // (a sound that can't be had is no reason not to show the film)
         crate::supply(&compiled, dir);
+        crate::supply_pictures(project, dir);
         if let Some(place) = show.place(project, dir)? {
             if let Err(e) = self.ask(|r| Cmd::Open(place, r)) {
                 show.forget();
@@ -472,7 +473,7 @@ fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>, view: Arc<Mut
                 }
                 if eye.nudge != nudge {
                     let call = match &eye.nudge {
-                        Some(n) => format!("{:?}, {:?}, {}, {}, {}, {}, {}, {}, {}", n.model, n.part, n.by[0], n.by[1], n.by[2], n.yaw, n.pivot[0], n.pivot[1], n.pivot[2]),
+                        Some(n) => format!("{:?}, {:?}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}", n.model, n.part, n.by[0], n.by[1], n.by[2], n.yaw, n.pivot[0], n.pivot[1], n.pivot[2], n.grow[0], n.grow[1], n.grow[2], n.times),
                         None => String::new(),
                     };
                     stage.game.run_luau(Side::Client, &format!("if shared.ReelNudge then shared.ReelNudge({call}) end"));

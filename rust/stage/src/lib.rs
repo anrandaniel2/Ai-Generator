@@ -64,6 +64,30 @@ pub fn supply(film: &reel_director::compile::Compiled, dir: &std::path::Path) ->
     lost
 }
 
+/// Puts the pictures a film is drawn with that Roblox doesn't have (surfaces
+/// and sprites) into the engine's cache, under the numbers they go by.
+/// Returns what couldn't be had.
+pub fn supply_pictures(film: &reel_director::model::Project, dir: &std::path::Path) -> Vec<String> {
+    use reel_director::textures;
+    let cache = rustudio_core::assets::cache_dir().join("assets");
+    let at = |n: u64| cache.join(format!("{n}_vlatest.bin"));
+    let want: Vec<_> = textures::wanted(film).into_iter().filter(|p| !at(p.number).exists()).collect();
+    if want.is_empty() {
+        return vec![];
+    }
+    let got = textures::fetch_all(&reel_director::net::Web::default(), dir, &want);
+    let mut lost = Vec::new();
+    for (p, r) in want.iter().zip(got) {
+        let part = cache.join(format!("{}.reel", p.number));
+        let r = r.and_then(|b| std::fs::create_dir_all(&cache).and_then(|_| std::fs::write(&part, b)).and_then(|_| std::fs::rename(&part, at(p.number))).map_err(|e| e.to_string()));
+        lost.extend(r.err());
+    }
+    for l in &lost {
+        eprintln!("{l}");
+    }
+    lost
+}
+
 /// Asset files through Rustudio's loader: its disk cache, then Roblox with
 /// the signed-in session when there is one. Refusals stay refusals.
 pub struct EngineAssets;

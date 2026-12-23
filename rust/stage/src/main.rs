@@ -6,6 +6,7 @@
 //!   reel render  PROJECT.json OUT.mp4 [--fps N] [--size WxH]     (needs ffmpeg)
 //!   reel live    PROJECT.json OUT_DIR         (the film put together step by step, as the live view shows it)
 //!   reel preview ID|FILE OUT_DIR [R15|R6]
+//!   reel vfx     OUT_DIR [KEY,...]          (the effects of the catalogue, each at six moments)
 //!   reel direct  STORY.txt PROJECT.json       (needs NVIDIA_API_KEY)
 //!   reel mcp     PROJECT.json                 (JSON-RPC lines on stdin/stdout)
 
@@ -15,7 +16,7 @@ use std::process::{exit, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use reel_director::{agent, library::Library, mcp, model::{Frame, Project, Rig}, net::Web, place, tools::Studio, validate, view};
+use reel_director::{agent, library::Library, mcp, model::{Frame, Project, Rig}, net::Web, place, tools::Studio, validate, vfx, view};
 use reel_stage::{engine, mix, Engine, EngineAssets, Stage};
 
 fn die(e: impl std::fmt::Display) -> ! {
@@ -47,6 +48,7 @@ fn build(p: &Project, dir: &Path) -> place::Built {
     if !b.compiled.problems.is_empty() {
         die(b.compiled.problems.join("\n"));
     }
+    reel_stage::supply_pictures(p, dir);
     b
 }
 
@@ -238,6 +240,23 @@ fn main() {
                 std::fs::write(format!("{}/{}-{rig:?}-{i}.png", arg(2), e.id), s.png().unwrap_or_else(|e| die(e))).unwrap_or_else(|e| die(e));
             }
             report(&mut s);
+        }
+        "vfx" => {
+            std::fs::create_dir_all(arg(1)).unwrap_or_else(|e| die(e));
+            std::env::set_var("RUSTUDIO_NO_AUDIO", "1");
+            let mut st = Studio::new(Project::default(), library(), PathBuf::from(arg(1)), Arc::new(Web::default()), Arc::new(EngineAssets));
+            st.engine = Some(Arc::new(Engine::start(engine::Options { scratch: std::env::temp_dir().join("reel"), account: false, size: [960, 540] })));
+            let only: Vec<&str> = args.get(2).map(|a| a.split(',').collect()).unwrap_or_default();
+            for e in vfx::search("", "", 999).into_iter().filter(|e| only.is_empty() || only.contains(&e.key.as_str())) {
+                let t = Instant::now();
+                match st.call("preview_vfx", &serde_json::json!({ "vfx": e.key })) {
+                    Ok(o) => {
+                        std::fs::write(format!("{}/fx-{}.png", arg(1), e.key), o.png.unwrap_or_default()).unwrap_or_else(|e| die(e));
+                        eprintln!("{} {:.1}s", e.key, t.elapsed().as_secs_f32());
+                    }
+                    Err(why) => eprintln!("{} FAILED: {why}", e.key),
+                }
+            }
         }
         "direct" => {
             let story = std::fs::read_to_string(arg(1)).unwrap_or_else(|e| die(e));

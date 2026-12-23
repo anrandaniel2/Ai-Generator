@@ -114,6 +114,32 @@ pub struct Fx {
     pub t1: f32,
     pub p: [f32; 2],
     pub k: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vfx: Option<Burst>,
+}
+
+/// A particle effect of the project's own, where and how it plays.
+#[derive(Clone, Debug, Serialize)]
+pub struct Burst {
+    pub spec: serde_json::Value,
+    /// Height of its middle, turn and size.
+    pub y: f32,
+    pub yaw: f32,
+    pub s: f32,
+    /// The character it goes along with.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub on: String,
+    /// It goes off at the start, and again after so many seconds.
+    pub once: bool,
+    pub every: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint: Option<[u8; 3]>,
+}
+
+impl Burst {
+    pub fn of(v: &Vfx, e: &Effect) -> Burst {
+        Burst { spec: crate::textures::numbered(&v.spec), y: e.height + v.lift * e.scale, yaw: e.yaw, s: e.scale.clamp(0.05, 20.0), on: e.on.clone(), once: v.burst, every: if e.every > 0.0 { e.every.max(0.2) } else { 0.0 }, tint: e.color }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -519,7 +545,7 @@ impl Work<'_> {
         if shots.is_empty() {
             if let Some(p) = self.scene.cast.first() {
                 self.notes.push(format!("scene '{}' has no cameras; it gets one wide shot", self.scene.id));
-                shots.push(Shot { start: 0.0, duration: end, kind: ShotKind::PushIn, subject: p.character.clone(), subject2: None, size: Size::Wide, angle: 25.0, height: 1.0, fov: 50.0, handheld: false });
+                shots.push(Shot { start: 0.0, duration: end, kind: ShotKind::PushIn, subject: p.character.clone(), subject2: None, size: Size::Wide, angle: 25.0, height: 1.0, fov: 50.0, handheld: false, distance: 0.0 });
             }
         }
         let mut out = Vec::new();
@@ -546,6 +572,7 @@ impl Work<'_> {
                 continue;
             }
             let dist = match s.size {
+                _ if s.distance > 0.0 => s.distance.clamp(2.0, 400.0),
                 Size::ExtremeClose => 3.4,
                 Size::Close => 5.2,
                 Size::Medium => 8.0,
@@ -586,13 +613,13 @@ fn outside(b: [f32; 4], p: [f32; 2]) -> [f32; 2] {
     }
 }
 
-pub const EFFECTS: &[&str] = &["rain", "snow", "leaves", "dust", "confetti", "sparkles", "shake", "flash", "spotlight"];
+pub const EFFECTS: &[&str] = &["rain", "snow", "leaves", "dust", "confetti", "sparkles", "shake", "flash", "spotlight", "vfx"];
 pub const MOODS: &[&str] = &["neutral", "warm", "cold", "sad", "tense", "dream", "night"];
 pub const TRANSITIONS: &[&str] = &["cut", "fade", "white", "wipe"];
 
 pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut Compiled) {
     let Some(set) = set_of(project, scene) else {
-        out.problems.push(format!("scene '{}': no environment called '{}'; use one of {}, or an imported place", scene.id, scene.environment, sets::IDS.join(", ")));
+        out.problems.push(format!("scene '{}': no environment called '{}'; use one of {}, make one with create_map, or import a place", scene.id, scene.environment, places(project)));
         return;
     };
     if !(1.0..=180.0).contains(&scene.duration) {
@@ -694,7 +721,27 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
         };
         // Weather stays outside a room, off the wall nearest its mark.
         let p = if !w.set.outdoors && matches!(e.kind.as_str(), "rain" | "snow" | "leaves") { outside(w.set.bounds, p) } else { p };
-        fx.push(Fx { kind: e.kind.clone(), t0: e.start, t1: (e.start + e.duration).min(end), p, k: e.strength });
+        let mut long = e.duration;
+        let mut own = None;
+        if e.kind == "vfx" {
+            let Some(v) = project.vfx.iter().find(|v| v.id == e.vfx) else {
+                let has = project.vfx.iter().map(|v| v.id.as_str()).collect::<Vec<_>>().join(", ");
+                w.bad(format!("no effect '{}' in this project{}; search_vfx finds them and import_vfx brings them in", e.vfx, if has.is_empty() { String::new() } else { format!(" (it has {has})") }));
+                continue;
+            };
+            if !e.on.is_empty() && !w.motions.contains_key(&e.on) {
+                w.bad(format!("the effect '{}' is on '{}', who is not in this scene's cast", e.vfx, e.on));
+                continue;
+            }
+            if v.burst && e.every == 0.0 || long <= 0.0 {
+                long = long.max(v.seconds.max(0.5));
+            }
+            own = Some(Burst::of(v, e));
+        } else if long <= 0.0 {
+            w.bad(format!("the {} at {}s has no duration", e.kind, e.start));
+            continue;
+        }
+        fx.push(Fx { kind: e.kind.clone(), t0: e.start, t1: (e.start + long).min(end), p, k: e.strength, vfx: own });
     }
     if !scene.mood.is_empty() && !MOODS.contains(&scene.mood.as_str()) {
         w.bad(format!("no mood called '{}'; there is: {}", scene.mood, MOODS.join(", ")));
@@ -705,7 +752,7 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
         }
     }
     for (i, o) in scene.objects.iter().enumerate() {
-        object_problems(o).into_iter().for_each(|p| w.bad(p));
+        object_problems(project, o).into_iter().for_each(|p| w.bad(p));
         if scene.objects[..i].iter().any(|p| p.id == o.id) {
             w.bad(format!("two objects are called '{}'", o.id));
         }
@@ -741,7 +788,24 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
 pub const MOST_PARTS: usize = 150;
 const FAR: f32 = 600.0;
 
-pub fn object_problems(o: &Object) -> Vec<String> {
+/// The names of everywhere this project can play.
+pub fn places(project: &Project) -> String {
+    sets::IDS.iter().copied().chain(project.maps.iter().map(|m| m.id.as_str())).collect::<Vec<_>>().join(", ")
+}
+
+/// What is wrong with some parts, called after what they belong to.
+pub fn bricks_problems(project: &Project, of: &str, parts: &[Brick]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, b) in parts.iter().enumerate() {
+        out.extend(sets::no_material(project, &b.material).map(|p| format!("{of}, part {i}: {p}")));
+        if b.size.iter().any(|v| !v.is_finite() || *v <= 0.0 || *v > 2048.0) || b.at.iter().chain(&b.turn).any(|v| !v.is_finite() || v.abs() > 2048.0) {
+            out.push(format!("{of}, part {i}: sizes must be above 0 and at most 2048 studs"));
+        }
+    }
+    out
+}
+
+pub fn object_problems(project: &Project, o: &Object) -> Vec<String> {
     let mut out = Vec::new();
     let id = &o.id;
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -753,14 +817,7 @@ pub fn object_problems(o: &Object) -> Vec<String> {
     if o.at.iter().any(|v| !v.is_finite() || v.abs() > FAR) || !(0.05..=20.0).contains(&o.scale) {
         out.push(format!("object '{id}' is out of reach: keep it within {FAR} studs, with a scale of 0.05 to 20"));
     }
-    for (i, b) in o.parts.iter().enumerate() {
-        if sets::material(&b.material).is_none() {
-            out.push(format!("object '{id}', part {i}: no material called '{}'; there is: {}", b.material, sets::MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
-        }
-        if b.size.iter().any(|v| !v.is_finite() || *v <= 0.0 || *v > 2048.0) || b.at.iter().chain(&b.turn).any(|v| !v.is_finite() || v.abs() > 2048.0) {
-            out.push(format!("object '{id}', part {i}: sizes must be above 0 and at most 2048 studs"));
-        }
-    }
+    out.extend(bricks_problems(project, &format!("object '{id}'"), &o.parts));
     out
 }
 

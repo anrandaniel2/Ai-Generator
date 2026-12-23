@@ -18,7 +18,7 @@ use crate::{
     net::{Assets, Http},
     phone::{self, Phone, Risk},
     pose::{self, Moves},
-    roblox, sets, tunes, validate, view,
+    maps, roblox, sets, textures, tunes, validate, vfx, view,
     voice::{self, Voices},
     web::{Browser, Search},
 };
@@ -185,6 +185,7 @@ fn shot_props() -> Value {
         "size": { "type": "string", "enum": ["extreme_close", "close", "medium", "full", "wide", "establishing"] },
         "angle": { "type": "number", "description": "Degrees around the subject from straight in front; 180 is behind" },
         "height": { "type": "number", "description": "Studs above eye level" },
+        "distance": { "type": "number", "minimum": 0, "maximum": 400, "description": "Studs from the subject instead of size, for something large" },
         "fov": { "type": "number", "minimum": 15, "maximum": 100 }, "handheld": { "type": "boolean" }
     })
 }
@@ -195,7 +196,15 @@ fn cue_props() -> Value {
     json!({ "sound": { "type": "string", "description": "A sound from search_sounds, or asset:<id> from find_sounds_online" }, "start": seconds("Seconds into the scene"), "duration": seconds("0 plays to its end"), "volume": { "type": "number", "minimum": 0, "maximum": 2 }, "looped": { "type": "boolean" } })
 }
 fn effect_props() -> Value {
-    json!({ "kind": { "type": "string", "enum": compile::EFFECTS }, "start": seconds("Seconds into the scene"), "duration": seconds("Length"), "at": spot(), "strength": { "type": "number", "minimum": 0, "maximum": 3 } })
+    json!({
+        "kind": { "type": "string", "enum": compile::EFFECTS, "description": "vfx plays an effect of the project" }, "start": seconds("Seconds into the scene"),
+        "duration": seconds("Length; a vfx that is over after one go needs none"), "at": spot(), "strength": { "type": "number", "minimum": 0, "maximum": 3, "description": "How much of it there is" },
+        "vfx": { "type": "string", "description": "For vfx: the id it was imported under" },
+        "on": { "type": "string", "description": "For vfx: a character it goes along with, instead of 'at'" },
+        "height": { "type": "number", "description": "For vfx: studs above the floor, or above the feet of 'on'; a chest is at 3, a head at 4.5" },
+        "yaw": { "type": "number", "description": "For vfx: degrees" }, "scale": { "type": "number", "minimum": 0.05, "maximum": 20, "description": "For vfx: times its size" },
+        "every": seconds("For vfx: go off again after so many seconds; 0 for once"), "color": color()
+    })
 }
 fn xyz(about: &str) -> Value {
     json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": about })
@@ -204,7 +213,7 @@ fn color() -> Value {
     json!({ "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 3, "maxItems": 3, "description": "RGB" })
 }
 fn material() -> Value {
-    json!({ "type": "string", "enum": sets::MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>() })
+    json!({ "type": "string", "description": format!("One of {}, or texture:<id> for a texture brought in with import_texture (its colour is white to show it as it is)", sets::MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")) })
 }
 fn brick_props() -> Value {
     json!({
@@ -217,6 +226,44 @@ fn brick_props() -> Value {
         "transparency": { "type": "number", "minimum": 0, "maximum": 1 },
         "light": { "type": "number", "minimum": 0, "maximum": 60, "description": "How far it shines, in studs" },
         "text": { "type": "string", "description": "Writing on its front (-Z) face" }
+    })
+}
+fn surface(about: &str) -> Value {
+    let mut v = object(&["color", "material"], json!({ "color": color(), "material": material() }));
+    v["description"] = json!(about);
+    v
+}
+fn pair(about: &str) -> Value {
+    json!({ "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": about })
+}
+fn scenery() -> Value {
+    list(&["kind"], json!({
+        "kind": { "type": "string", "enum": maps::SCENERY.iter().map(|s| s.0).collect::<Vec<_>>(), "description": maps::SCENERY.iter().map(|s| format!("{}: {}", s.0, s.1)).collect::<Vec<_>>().join("; ") },
+        "at": pair("[x, z]"), "yaw": { "type": "number", "description": "Degrees; 0 looks to -Z, 90 to -X, 180 to +Z" }, "scale": { "type": "number", "minimum": 0.1, "maximum": 20 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 150 }, "step": pair("With count: how far on each next one stands"),
+        "area": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "With count: strewn over [x0, z0, x1, z1], marks left free" }, "color": color()
+    }))
+}
+fn map_marks() -> Value {
+    list(&["name", "at"], json!({ "name": { "type": "string", "description": "Such as door or by_the_well" }, "at": pair("[x, z]"), "yaw": { "type": "number", "description": "Where somebody there looks" }, "seat": { "type": "number", "description": "Height of the seat, for a place to sit" }, "note": { "type": "string" } }))
+}
+fn map_props() -> Value {
+    let wall = json!({ "type": "string", "enum": ["north", "south", "east", "west"], "description": "north is -Z, east +X" });
+    json!({
+        "id": { "type": "string", "description": "Letters, digits and _" }, "name": { "type": "string" }, "about": { "type": "string" },
+        "size": pair("The floor people have, [along x, along z] in studs, around [0, 0]; 10 to 600"),
+        "clock": { "type": "number", "minimum": 0, "maximum": 24, "description": "Its usual hour" }, "ground": surface("The floor"),
+        "room": object(&[], json!({
+            "height": { "type": "number", "minimum": 6, "maximum": 80 }, "walls": surface("All four"), "ceiling": surface("Plaster without it"), "light": { "type": "number", "minimum": 0, "maximum": 4, "description": "Of its ceiling lamps; 0 for none" },
+            "openings": list(&["wall", "kind"], json!({ "wall": wall, "kind": { "type": "string", "enum": ["door", "window", "gap"] }, "at": { "type": "number", "description": "Along the wall from its middle" }, "width": { "type": "number" } }))
+        })),
+        "scenery": scenery(), "parts": list(&["at", "size"], brick_props()), "marks": map_marks()
+    })
+}
+fn which_vfx() -> Value {
+    json!({
+        "vfx": { "type": "string", "description": "A name from search_vfx, or an id in the project" },
+        "asset_id": { "type": "integer", "description": "Or a model from find_vfx_online" }, "effect": { "type": "integer", "minimum": 0, "description": "Which of that model's effects" }
     })
 }
 fn voice_name() -> Value {
@@ -366,7 +413,7 @@ pub const TOOLS: &[Tool] = &[
             "cameras": list(&["start", "duration", "kind", "subject"], shot_props()),
             "dialogue": list(&["start", "duration", "text"], line_props()),
             "sounds": list(&["sound", "start"], cue_props()),
-            "effects": list(&["kind", "start", "duration"], effect_props()),
+            "effects": list(&["kind", "start"], effect_props()),
             "transition": object(&[], json!({ "enter": { "type": "string", "enum": compile::TRANSITIONS }, "exit": { "type": "string", "enum": compile::TRANSITIONS }, "seconds": { "type": "number" } }))
         })),
     },
@@ -376,7 +423,7 @@ pub const TOOLS: &[Tool] = &[
     Tool { name: "add_camera", group: Group::Edit, about: "Add a camera shot; it lasts until the next one.", schema: || in_scene(&["start", "duration", "kind", "subject"], shot_props()) },
     Tool { name: "add_line", group: Group::Edit, about: "Add a line of dialogue or narration.", schema: || in_scene(&["start", "duration", "text"], line_props()) },
     Tool { name: "add_sound", group: Group::Edit, about: "Add a sound.", schema: || in_scene(&["sound", "start"], cue_props()) },
-    Tool { name: "add_effect", group: Group::Edit, about: "Add weather, particles, light or camera shake.", schema: || in_scene(&["kind", "start", "duration"], effect_props()) },
+    Tool { name: "add_effect", group: Group::Edit, about: "Add weather, particles, light, camera shake or an imported vfx.", schema: || in_scene(&["kind", "start"], effect_props()) },
     Tool {
         name: "remove_event",
         group: Group::Edit,
@@ -405,17 +452,77 @@ pub const TOOLS: &[Tool] = &[
             "color": color(), "material": material(), "name": { "type": "string" }, "remove": { "type": "boolean" }
         })),
     },
-    Tool { name: "inspect_set", group: Group::Read, about: "The parts a built-in set is made of, by key, with place, size and colour.", schema: || object(&["environment"], json!({ "environment": { "type": "string" } })) },
+    Tool { name: "inspect_set", group: Group::Read, about: "The parts a set or map is made of, by key, with place, size and colour.", schema: || object(&["environment"], json!({ "environment": { "type": "string" } })) },
     Tool {
         name: "edit_set_part",
         group: Group::Edit,
-        about: "Change one part of a built-in set, in every scene that plays there. Keys come from inspect_set.",
+        about: "Change one part of a set or map, in every scene that plays there. Keys come from inspect_set.",
         schema: || object(&["environment", "part"], json!({
             "environment": { "type": "string" }, "part": { "type": "string", "description": "Such as Parts/12" },
-            "at": xyz("Its new centre"), "yaw": { "type": "number", "description": "Degrees turned from how the set has it" }, "scale": { "type": "number", "minimum": 0.05, "maximum": 20 },
+            "at": xyz("Its new centre"), "size": xyz("Its new size"), "transparency": { "type": "number", "minimum": 0, "maximum": 1 },
+            "yaw": { "type": "number", "description": "Degrees turned from how the set has it" }, "scale": { "type": "number", "minimum": 0.05, "maximum": 20 },
             "color": color(), "material": material(), "text": { "type": "string", "description": "For parts with writing" },
             "hidden": { "type": "boolean" }, "reset": { "type": "boolean", "description": "Back to how the set has it" }
         })),
+    },
+    Tool {
+        name: "create_map",
+        group: Group::Edit,
+        about: "Make a set of your own, outdoors or a room, that scenes then play on by its id: ground, walls, ready-made scenery, your own parts and named marks. Replaces the map with the same id.",
+        schema: || object(&["id", "size", "marks"], map_props()),
+    },
+    Tool {
+        name: "extend_map",
+        group: Group::Edit,
+        about: "Add scenery, parts and marks to a map, change its other fields, or take entries out.",
+        schema: || {
+            let mut p = map_props();
+            p["remove"] = list(&["list", "index"], json!({ "list": { "type": "string", "enum": ["scenery", "parts", "marks"] }, "index": { "type": "integer", "minimum": 0, "description": "As inspect_map counts, before anything is added" } }));
+            object(&["id"], p)
+        },
+    },
+    Tool { name: "inspect_map", group: Group::Read, about: "A map as it was made, with the index of every entry, its marks (seats that came with the scenery too) and how many parts it has.", schema: || object(&["id"], json!({ "id": { "type": "string" } })) },
+    Tool { name: "preview_map", group: Group::Preview, about: "See a map or built-in set without a scene: from above, and from its marks.", schema: || object(&["id"], json!({ "id": { "type": "string" }, "clock": { "type": "number", "minimum": 0, "maximum": 24 } })) },
+    Tool {
+        name: "search_textures",
+        group: Group::Network,
+        about: "Search hundreds of photographed surfaces from Poly Haven (free, CC0) for walls, floors and things: brick, planks, moss, cobblestone, rust, fabric, marble.",
+        schema: || object(&["query"], json!({ "query": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 30 } })),
+    },
+    Tool {
+        name: "import_texture",
+        group: Group::Network,
+        about: "Download a texture into the project. Parts, walls and grounds then wear it as the material texture:<id>.",
+        schema: || object(&["texture"], json!({ "texture": { "type": "string", "description": "From search_textures" }, "studs": { "type": "number", "minimum": 0.5, "maximum": 200, "description": "How large one tile is; its real size without it" } })),
+    },
+    Tool {
+        name: "search_vfx",
+        group: Group::Read,
+        about: "Search the library of particle effects: fire, smoke, explosions, magic, auras, hits, weather, emotions.",
+        schema: || object(&["query"], json!({ "query": { "type": "string" }, "kind": { "type": "string", "enum": vfx::KINDS }, "limit": { "type": "integer", "minimum": 1, "maximum": 40 } })),
+    },
+    Tool { name: "find_vfx_online", group: Group::Network, about: "Search the Roblox Creator Store for effects when search_vfx has nothing fitting. Many need the user to be signed in.", schema: || object(&["query"], json!({ "query": { "type": "string" } })) },
+    Tool {
+        name: "preview_vfx",
+        group: Group::Preview,
+        about: "See an effect before it is imported: several moments of it on one picture, next to a character for its size.",
+        schema: || {
+            let mut p = which_vfx();
+            p["on_character"] = json!({ "type": "boolean", "description": "On the character instead of beside them" });
+            p["scale"] = json!({ "type": "number", "minimum": 0.05, "maximum": 20 });
+            p["color"] = color();
+            object(&[], p)
+        },
+    },
+    Tool {
+        name: "import_vfx",
+        group: Group::Network,
+        about: "Download an effect into the project; add_effect then plays it with kind vfx.",
+        schema: || {
+            let mut p = which_vfx();
+            p["id"] = json!({ "type": "string", "description": "A short id to use it by; its own name without it" });
+            object(&[], p)
+        },
     },
     Tool { name: "check", group: Group::Read, about: "Everything that would stop the film from playing, and what could be better.", schema: || object(&[], json!({})) },
     Tool {
@@ -544,7 +651,7 @@ impl Studio {
     /// The tools that are allowed and that can work here.
     pub fn offered(&self) -> impl Iterator<Item = &'static Tool> + '_ {
         offered(&self.permissions).filter(|t| match t.name {
-            "capture_preview" | "preview_animation" | "run_luau" => self.engine.is_some(),
+            "capture_preview" | "preview_animation" | "preview_map" | "preview_vfx" | "run_luau" => self.engine.is_some(),
             "list_voices" | "cast_voice" | "record_voices" => self.voices.is_some(),
             "shell" => self.phone.is_some(),
             _ => true,
@@ -671,9 +778,7 @@ impl Studio {
     fn run(&mut self, name: &str, args: &Value) -> Result<Outcome, String> {
         Ok(match name {
             "list_environments" => {
-                let list: Vec<Value> = sets::IDS
-                    .iter()
-                    .filter_map(|id| sets::build(id))
+                let list: Vec<Value> = sets::all(&self.project)
                     .map(|s| {
                         let marks: serde_json::Map<String, Value> = s
                             .marks
@@ -767,6 +872,9 @@ impl Studio {
                     "format": self.project.frame,
                     "characters": self.project.characters,
                     "models": self.project.models,
+                    "maps": self.project.maps.iter().map(|m| json!({ "id": m.id, "name": m.name, "size": m.size })).collect::<Vec<_>>(),
+                    "textures": self.project.textures.iter().map(|t| json!({ "material": format!("texture:{}", t.id), "name": t.name, "studs": t.studs })).collect::<Vec<_>>(),
+                    "vfx": self.project.vfx.iter().map(|v| json!({ "id": v.id, "name": v.name, "once": v.burst, "seconds": tenth(v.seconds) })).collect::<Vec<_>>(),
                     "scenes": self.project.scenes.iter().map(|s| json!({ "id": s.id, "title": s.title, "environment": s.environment, "duration": s.duration, "cast": s.cast.iter().map(|c| &c.character).collect::<Vec<_>>() })).collect::<Vec<_>>()
                 })
                 .into(),
@@ -827,7 +935,7 @@ impl Studio {
                 if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                     return Err("a character id is letters, digits and _".into());
                 }
-                if sets::IDS.iter().filter_map(|s| sets::build(s)).any(|s| s.mark(&id).is_some()) {
+                if sets::all(&self.project).any(|s| s.mark(&id).is_some()) {
                     return Err(format!("'{id}' is also the name of a mark; pick another id"));
                 }
                 let one = |k: &str| args[k].as_u64().unwrap_or(0);
@@ -918,6 +1026,51 @@ impl Studio {
                 o
             }
             "add_effect" => self.add(args, |s| &mut s.effects)?,
+            "create_map" | "extend_map" => self.make_map(args, name == "extend_map")?,
+            "inspect_map" => {
+                let m = self.map(string(args, "id")?)?;
+                let s = maps::set(m);
+                let count = |v: Value| -> Vec<Value> { v.as_array().into_iter().flatten().enumerate().map(|(i, e)| { let mut e = e.clone(); e["index"] = json!(i); e }).collect() };
+                let mut v = json!(m);
+                for k in ["scenery", "parts", "marks"] {
+                    v[k] = json!(count(v[k].clone()));
+                }
+                v["seats"] = s.marks[m.marks.len().min(s.marks.len())..].iter().filter(|k| k.seat.is_some()).map(|k| json!({ "name": k.name, "at": k.at })).collect();
+                v["parts_in_all"] = json!(s.pieces.len());
+                v.into()
+            }
+            "preview_map" => self.try_map(args)?,
+            "search_textures" => {
+                let mut found = textures::search(&*self.http, string(args, "query")?, args["limit"].as_u64().unwrap_or(10).clamp(1, 30) as usize)?;
+                for f in &mut found {
+                    f.as_object_mut().unwrap().remove("picture");
+                }
+                if found.is_empty() { json!({ "results": [], "hint": "Try the material itself: brick, planks, gravel, plaster, metal" }).into() } else { json!({ "results": found }).into() }
+            }
+            "import_texture" => {
+                let t = textures::import(&*self.http, &mut self.project, &self.dir, string(args, "texture")?, args["studs"].as_f64().map(|s| s as f32))?;
+                json!({ "ok": true, "material": format!("texture:{}", t.id), "name": t.name, "studs": t.studs }).into()
+            }
+            "search_vfx" => {
+                let found = vfx::search(string(args, "query")?, args["kind"].as_str().unwrap_or(""), args["limit"].as_u64().unwrap_or(12).clamp(1, 40) as usize);
+                if found.is_empty() { json!({ "results": [], "hint": format!("Try another word, a kind ({}), or find_vfx_online", vfx::KINDS.join(", ")) }).into() } else { json!({ "results": found.into_iter().map(|e| e.brief()).collect::<Vec<_>>() }).into() }
+            }
+            "find_vfx_online" => {
+                let (found, refused) = vfx::find(&*self.http, &self.assets, string(args, "query")?)?;
+                json!({ "results": found, "refused": refused }).into()
+            }
+            "preview_vfx" => self.try_vfx(args)?,
+            "import_vfx" => {
+                let v = self.effect(args, args["id"].as_str())?;
+                let lost: Vec<String> = textures::fetch_all(&*self.http, &self.dir, &textures::sprites(&v.spec).into_iter().collect::<Vec<_>>()).into_iter().filter_map(Result::err).collect();
+                let mut out = json!({ "ok": true, "vfx": v.id, "name": v.name, "once": v.burst, "seconds": tenth(v.seconds) });
+                if !lost.is_empty() {
+                    out["notes"] = lost.into();
+                }
+                self.project.vfx.retain(|o| o.id != v.id);
+                self.project.vfx.push(v);
+                out.into()
+            }
             "edit_place" => self.add(args, |s| &mut s.props)?,
             "build_object" => {
                 let mut fields = args.clone();
@@ -958,13 +1111,13 @@ impl Studio {
             }
             "inspect_set" => {
                 let id = string(args, "environment")?;
-                let s = sets::of(&self.project, id).ok_or_else(|| format!("no built-in set '{id}'; there is: {}", sets::IDS.join(", ")))?;
+                let s = sets::of(&self.project, id).ok_or_else(|| format!("no set '{id}'; there is: {}", compile::places(&self.project)))?;
                 let short = |v: [f32; 3]| v.map(|v| (v * 10.0).round() / 10.0);
                 json!({
                     "walkable": s.bounds,
                     "columns": ["key", "name", "centre", "size", "color", "material", "text"],
                     "parts": s.pieces.iter().map(|p| {
-                        let mut row = vec![json!(p.key()), json!(p.name), json!(short(p.c)), json!(short(p.s)), json!(p.color), json!(sets::material_name(p.material))];
+                        let mut row = vec![json!(p.key()), json!(p.name), json!(short(p.c)), json!(short(p.s)), json!(p.color), json!(sets::worn(p))];
                         row.extend(p.sign.as_ref().map(|s| json!(s.text)));
                         json!(row)
                     }).collect::<Vec<_>>()
@@ -973,12 +1126,12 @@ impl Studio {
             }
             "edit_set_part" => {
                 let (id, key) = (string(args, "environment")?.to_string(), string(args, "part")?.to_string());
-                let set = sets::build(&id).ok_or_else(|| format!("no built-in set '{id}'; there is: {}", sets::IDS.join(", ")))?;
+                let set = sets::base(&self.project, &id).ok_or_else(|| format!("no set '{id}'; there is: {}", compile::places(&self.project)))?;
                 if !set.pieces.iter().any(|p| p.key() == key) {
                     return Err(format!("the {id} has no part '{key}'; inspect_set lists them"));
                 }
-                if let Some(m) = args["material"].as_str().filter(|m| sets::material(m).is_none()) {
-                    return Err(format!("no material called '{m}'"));
+                if let Some(why) = args["material"].as_str().and_then(|m| sets::no_material(&self.project, m)) {
+                    return Err(why);
                 }
                 let mut fields = args.clone();
                 let f = fields.as_object_mut().unwrap();
@@ -1209,7 +1362,7 @@ impl Studio {
             duration: length.max(1.0) + 0.5,
             cast: vec![Placement { character: who.id.clone(), at: Spot::Point([0.0, 0.0]), facing: Some(Facing::Yaw(180.0)), face: None }],
             animations: vec![Clip { character: who.id.clone(), animation_id: id, start: 0.0, duration: length, speed: 1.0, looped: None, layer: Layer::Full, fade_in: 0.0, fade_out: 0.0, weight: 1.0 }],
-            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: who.id.clone(), subject2: None, size: Size::Full, angle: 35.0, height: 0.5, fov: 50.0, handheld: false }],
+            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: who.id.clone(), subject2: None, size: Size::Full, angle: 35.0, height: 0.5, fov: 50.0, handheld: false, distance: 0.0 }],
             transition: Transition { enter: "cut".into(), exit: "cut".into(), seconds: 0.0 },
             ..Default::default()
         });
@@ -1227,6 +1380,146 @@ impl Studio {
             let _ = engine.show(&self.project, &self.library, &self.dir);
         }
         Ok(Outcome { value: json!({ "animation": e.name, "seconds": e.info.duration, "times": times.iter().map(|t| tenth(*t)).collect::<Vec<_>>(), "order": "left to right, then down" }), png: Some(seen?.0) })
+    }
+
+    fn map(&self, id: &str) -> Result<&Map, String> {
+        self.project.maps.iter().find(|m| m.id == id).ok_or_else(|| format!("no map '{id}'; there is: {}", self.project.maps.iter().map(|m| m.id.as_str()).collect::<Vec<_>>().join(", ")))
+    }
+
+    fn make_map(&mut self, args: &Value, more: bool) -> Result<Outcome, String> {
+        let m: Map = if more {
+            let mut m = json!(self.map(string(args, "id")?)?);
+            let mut out: Vec<(String, usize)> = Vec::new();
+            for r in args["remove"].as_array().into_iter().flatten() {
+                let (l, i) = (string(r, "list")?, r["index"].as_u64().ok_or("'index' must be a whole number")? as usize);
+                if m[l].as_array().is_none_or(|a| i >= a.len()) {
+                    return Err(format!("the map has no {l} {i}"));
+                }
+                out.push((l.into(), i));
+            }
+            out.sort();
+            out.dedup();
+            for (l, i) in out.iter().rev() {
+                m[l].as_array_mut().unwrap().remove(*i);
+            }
+            for (k, v) in args.as_object().unwrap() {
+                match k.as_str() {
+                    "remove" | "id" => {}
+                    "scenery" | "parts" | "marks" => m[k].as_array_mut().unwrap().extend(v.as_array().cloned().unwrap_or_default()),
+                    _ => m[k] = v.clone(),
+                }
+            }
+            parse(&m)?
+        } else {
+            parse(args)?
+        };
+        let bad = maps::problems(&self.project, &m);
+        if !bad.is_empty() {
+            return Err(bad.join("\n"));
+        }
+        let s = maps::set(&m);
+        let id = m.id.clone();
+        self.attempt(|p| {
+            match p.maps.iter_mut().find(|o| o.id == m.id) {
+                Some(o) => *o = m,
+                None => p.maps.push(m),
+            }
+            Ok(())
+        })?;
+        Ok(json!({ "ok": true, "environment": id, "parts_in_all": s.pieces.len(), "marks": s.marks.iter().map(|k| format!("{} [{}, {}]{}", k.name, tenth(k.at[0]), tenth(k.at[1]), if k.seat.is_some() { " seat" } else { "" })).collect::<Vec<_>>() }).into())
+    }
+
+    /// The effect some arguments mean, in the project or not yet.
+    pub fn effect(&self, args: &Value, id: Option<&str>) -> Result<Vfx, String> {
+        let plain = |s: &str| -> String { words(s).into_iter().collect::<Vec<_>>().join("_").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(32).collect() };
+        if let Some(id) = id.filter(|i| i.is_empty() || !i.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))) {
+            return Err(format!("'{id}' can't be an id: letters, digits, _ and -"));
+        }
+        if let Some(asset) = args["asset_id"].as_u64() {
+            let n = args["effect"].as_u64().unwrap_or(0) as usize;
+            let mut v = vfx::from_asset(&*self.http, &*self.assets, asset, n, "")?;
+            v.id = id.map_or_else(|| format!("{}_{}", plain(&v.name), asset % 1000), String::from);
+            return Ok(v);
+        }
+        let key = args["vfx"].as_str().ok_or("which one? give 'vfx' from search_vfx, or 'asset_id'")?;
+        if let Some(e) = vfx::get(key) {
+            return Ok(e.taken(id.unwrap_or(key)));
+        }
+        let mut v = self.project.vfx.iter().find(|v| v.id == key).cloned().ok_or_else(|| format!("no effect '{key}'; search_vfx finds them"))?;
+        v.id = id.unwrap_or(key).into();
+        Ok(v)
+    }
+
+    /// Shows moments of a scene that is no part of the film.
+    fn try_scene(&mut self, mut p: Project, s: Scene, times: &[f32], size: [u32; 2]) -> Result<Vec<u8>, String> {
+        p.scenes.retain(|o| o.id != s.id);
+        let from = p.duration();
+        p.scenes.push(s);
+        let mut c = compile::Compiled::default();
+        compile::scene(&p, &self.library, p.scenes.last().unwrap(), 0.0, &mut c);
+        if !c.problems.is_empty() {
+            return Err(c.problems.join("\n"));
+        }
+        let engine = self.engine.clone().ok_or("no engine is running here, so nothing can be shown")?;
+        engine.show(&p, &self.library, &self.dir)?;
+        let seen = engine.sheet(&times.iter().map(|t| from + t).collect::<Vec<_>>(), size, "return true");
+        if !self.project.characters.is_empty() {
+            let _ = engine.show(&self.project, &self.library, &self.dir);
+        }
+        Ok(seen?.0)
+    }
+
+    /// An effect on the empty stage, at several moments.
+    fn try_vfx(&mut self, args: &Value) -> Result<Outcome, String> {
+        let v = self.effect(args, Some("try_vfx"))?;
+        let mut p = self.project.clone();
+        p.vfx.retain(|o| o.id != v.id);
+        let who = p.characters.first().map(|c| c.id.clone());
+        let on = args["on_character"] == true && who.is_some();
+        let scale = args["scale"].as_f64().unwrap_or(1.0).clamp(0.05, 20.0) as f32;
+        let (away, up) = vfx::extent(&v);
+        let length = if v.burst { v.seconds + 0.3 } else { v.seconds.clamp(1.0, 6.0) + 3.0 };
+        let times: Vec<f32> = if v.burst { [0.02, 0.1, 0.22, 0.4, 0.62, 0.85].iter().map(|k| (k * v.seconds).max(0.03)).collect() } else { [0.15, 0.5, 0.8, 1.0].iter().map(|k| k * (length - 0.2)).collect() };
+        let s = Scene {
+            id: "~try".into(),
+            environment: "studio".into(),
+            duration: length,
+            clock: Some(20.0),
+            cast: who.iter().map(|w| Placement { character: w.clone(), at: Spot::Point(if on { [0.0, 0.0] } else { [(away * 0.3 * scale).clamp(3.0, 20.0), -1.0] }), facing: None, face: None }).collect(),
+            effects: vec![Effect { kind: "vfx".into(), start: 0.0, duration: length, at: Some(Spot::Point([0.0, 0.0])), strength: 1.0, vfx: v.id.clone(), on: if on { who.unwrap_or_default() } else { String::new() }, height: 0.0, yaw: 0.0, scale, every: 0.0, color: parse(&args["color"])? }],
+            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: "center".into(), subject2: None, size: Size::Full, angle: 20.0, height: up * scale - 3.0, fov: 45.0, handheld: false, distance: away * scale }],
+            transition: Transition { enter: "cut".into(), exit: "cut".into(), seconds: 0.0 },
+            ..Default::default()
+        };
+        let told = json!({ "name": v.name, "from": v.by, "once": v.burst, "seconds": tenth(v.seconds), "times": times.iter().map(|t| tenth(*t)).collect::<Vec<_>>(), "order": "left to right, then down" });
+        p.vfx.push(v);
+        Ok(Outcome { png: Some(self.try_scene(p, s, &times, [420, 320])?), value: told })
+    }
+
+    /// A set from above and from its marks.
+    fn try_map(&mut self, args: &Value) -> Result<Outcome, String> {
+        let id = string(args, "id")?;
+        let set = sets::of(&self.project, id).ok_or_else(|| format!("no set '{id}'; there is: {}", compile::places(&self.project)))?;
+        let marks: Vec<&sets::Mark> = set.marks.iter().filter(|m| m.seat.is_none()).chain(set.marks.iter().filter(|m| m.seat.is_some())).collect();
+        let [x0, z0, x1, z1] = set.bounds;
+        let wide = (x1 - x0).max(z1 - z0);
+        let shot = |i: usize, subject: &str, angle: f32, height: f32, distance: f32| Shot { start: i as f32, duration: 1.0, kind: ShotKind::Static, subject: subject.into(), subject2: None, size: Size::Wide, angle, height, fov: 60.0, handheld: false, distance };
+        let middle = marks.iter().min_by(|a, b| { let d = |m: &sets::Mark| (m.at[0] - (x0 + x1) / 2.0).hypot(m.at[1] - (z0 + z1) / 2.0); d(a).total_cmp(&d(b)) }).ok_or("the set has no marks to look from")?;
+        let mut cameras = Vec::new();
+        let mut views = Vec::new();
+        if set.outdoors {
+            cameras.push(shot(0, &middle.name, 30.0, wide * 0.55, wide * 0.7));
+            views.push("from above".to_string());
+        }
+        for (k, m) in marks.iter().take(6 - cameras.len()).enumerate() {
+            cameras.push(shot(cameras.len(), &m.name, [180.0, 25.0, 150.0, -30.0, 205.0, 60.0][k % 6], 2.0, if set.outdoors { 22.0 } else { (wide * 0.5).min(16.0) }));
+            views.push(format!("at {}, looking {}", m.name, if k % 2 == 0 { "where somebody there looks" } else { "back at them" }));
+        }
+        let n = cameras.len();
+        let s = Scene { id: "~try".into(), environment: id.into(), duration: n as f32, clock: args["clock"].as_f64().map(|c| c as f32).or(Some(set.clock)), cameras, transition: Transition { enter: "cut".into(), exit: "cut".into(), seconds: 0.0 }, ..Default::default() };
+        let times: Vec<f32> = (0..n).map(|i| i as f32 + 0.5).collect();
+        let png = self.try_scene(self.project.clone(), s, &times, [480, 300])?;
+        Ok(Outcome { value: json!({ "views": views, "order": "left to right, then down" }), png: Some(png) })
     }
 
     /// Saves a model or place file into the project and lists it.
@@ -1372,6 +1665,57 @@ pub mod tests {
         s.call("set_format", &json!({ "aspect": "9:16", "fps": 60 })).unwrap();
         assert_eq!((s.project.frame.size(), s.project.frame.fps), ([1080, 1920], 60));
         assert!(s.call("set_format", &json!({ "aspect": "round" })).is_err());
+    }
+
+    #[test]
+    fn maps_are_made_dressed_and_played_on() {
+        let mut s = studio(project());
+        s.http = Arc::new(textures::tests::Haven);
+        s.dir = std::env::temp_dir().join(format!("reel-maps-{}", std::process::id()));
+        let found = s.call("search_textures", &json!({ "query": "brick" })).unwrap().value;
+        assert_eq!(found["results"][0]["texture"], "red_brick");
+        let map = json!({
+            "id": "yard", "size": [60, 60], "ground": { "color": [255, 255, 255], "material": "texture:red_brick" },
+            "scenery": [{ "kind": "tree", "at": [-20, -20] }, { "kind": "bench", "at": [10, 0] }],
+            "marks": [{ "name": "gate", "at": [0, 20], "yaw": 0 }]
+        });
+        assert!(s.call("create_map", &map).err().unwrap().contains("import_texture"));
+        let t = s.call("import_texture", &json!({ "texture": "red_brick", "studs": 6 })).unwrap().value;
+        assert_eq!((&t["material"], &t["studs"]), (&json!("texture:red_brick"), &json!(6.0)));
+        let r = s.call("create_map", &map).unwrap().value;
+        assert_eq!(r["marks"].as_array().unwrap().len(), 3, "the bench has two seats: {r}");
+        s.call("extend_map", &json!({ "id": "yard", "remove": [{ "list": "scenery", "index": 0 }], "scenery": [{ "kind": "rock", "at": [5, -20] }], "clock": 20 })).unwrap();
+        let m = &s.project.maps[0];
+        assert_eq!((m.scenery.len(), m.scenery[1].kind.as_str(), m.clock), (2, "rock", 20.0));
+        assert!(s.call("extend_map", &json!({ "id": "yard", "scenery": [{ "kind": "dragon" }] })).is_err());
+        s.call("write_scene", &json!({ "id": "s9", "environment": "yard", "duration": 4, "cast": [{ "character": "leo", "at": "gate" }], "cameras": [{ "start": 0, "duration": 4, "kind": "static", "subject": "leo" }] })).unwrap();
+        // a place people stand on can't go while they do
+        assert!(s.call("extend_map", &json!({ "id": "yard", "remove": [{ "list": "marks", "index": 0 }] })).is_err());
+        let part = s.call("inspect_set", &json!({ "environment": "yard" })).unwrap().value["parts"][0].clone();
+        assert_eq!(part[5], "texture:red_brick");
+        s.call("edit_set_part", &json!({ "environment": "yard", "part": part[0], "material": "Sand", "size": [80, 1, 80] })).unwrap();
+        assert_eq!(sets::of(&s.project, "yard").unwrap().pieces[0].s, [80.0, 1.0, 80.0]);
+        assert_eq!(s.call("inspect_map", &json!({ "id": "yard" })).unwrap().value["scenery"][1]["index"], 1);
+        let _ = std::fs::remove_dir_all(&s.dir);
+    }
+
+    #[test]
+    fn effects_are_brought_in_and_used() {
+        let mut s = studio(project());
+        s.http = Arc::new(textures::tests::Haven);
+        s.dir = std::env::temp_dir().join(format!("reel-vfx-{}", std::process::id()));
+        let found = s.call("search_vfx", &json!({ "query": "explosion" })).unwrap().value;
+        let key = found["results"][0]["vfx"].clone();
+        let add = json!({ "scene": "s1", "kind": "vfx", "vfx": "boom", "start": 3, "at": [2, 2] });
+        assert!(s.call("add_effect", &add).err().unwrap().contains("import_vfx"));
+        s.call("import_vfx", &json!({ "vfx": key, "id": "boom" })).unwrap();
+        assert!(s.dir.join("sprites").exists());
+        s.call("add_effect", &add).unwrap();
+        s.call("add_effect", &json!({ "scene": "s1", "kind": "vfx", "vfx": "boom", "start": 4, "on": "leo", "scale": 0.5, "color": [90, 160, 255] })).unwrap();
+        assert!(s.call("add_effect", &json!({ "scene": "s1", "kind": "rain", "start": 3 })).is_err(), "rain needs a length");
+        assert!(s.call("preview_vfx", &json!({ "vfx": "boom" })).err().unwrap().contains("no engine"));
+        assert!(s.call("import_vfx", &json!({})).is_err());
+        let _ = std::fs::remove_dir_all(&s.dir);
     }
 
     #[test]
