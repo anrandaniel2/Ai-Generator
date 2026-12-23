@@ -67,8 +67,8 @@ class Studio(app: Application) : AndroidViewModel(app) {
 
     /** What is being written, kept for each film and for the next new one. */
     var draft: String
-        get() = drafts[if (project == null) "" else openId] ?: ""
-        set(v) { drafts[if (project == null) "" else openId] = v }
+        get() = drafts[openId?.takeIf { project != null } ?: ""] ?: ""
+        set(v) { drafts[openId?.takeIf { project != null } ?: ""] = v }
     var message by mutableStateOf<String?>(null)
     var busy by mutableStateOf<String?>(null)
         private set
