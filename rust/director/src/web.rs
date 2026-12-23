@@ -100,6 +100,20 @@ fn find(s: &str, what: &str, from: usize) -> Option<usize> {
     (from..(b.len() + 1).saturating_sub(w.len())).find(|&i| b[i..i + w.len()].eq_ignore_ascii_case(w))
 }
 
+/// Where the tag that starts at `k` is over; a `>` in quotes doesn't count.
+fn tag_end(html: &str, k: usize) -> usize {
+    let mut quote = 0;
+    for (i, c) in html.as_bytes()[k..].iter().enumerate().take(20_000) {
+        match c {
+            b'>' if quote == 0 => return k + i + 1,
+            b'"' | b'\'' if quote == 0 && html.as_bytes()[k + i - 1] == b'=' => quote = *c,
+            _ if *c == quote => quote = 0,
+            _ => {}
+        }
+    }
+    html[k..].find('>').map_or(html.len(), |e| k + e + 1)
+}
+
 /// What a person would read on a page: title and text.
 pub fn readable(html: &str) -> (String, String) {
     const HIDDEN: &[&str] = &["script", "style", "noscript", "svg", "template", "iframe", "head"];
@@ -120,7 +134,7 @@ pub fn readable(html: &str) -> (String, String) {
             continue;
         }
         let close = html[k + 1..].starts_with('/');
-        i = html[k..].find('>').map_or(html.len(), |e| k + e + 1);
+        i = tag_end(html, k);
         if !close && HIDDEN.contains(&name.as_str()) {
             i = find(html, &format!("</{name}"), i).unwrap_or(if name == "head" { i } else { html.len() });
         } else if BLOCKS.contains(&name.as_str()) {
@@ -572,11 +586,11 @@ mod tests {
             match host(r.url) {
                 "html.duckduckgo.com" => html(r#"<div><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.org%2Fx%3Fb%3D1&amp;rut=2">A &amp; <b>B</b></a><a class="result__snippet" href="z">About <b>it</b></a></div>"#),
                 "www.bing.com" => html(r#"<li class="b_algo" data-id><h2 class=""><a target="_blank" href="https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=a1aHR0cHM6Ly9iLm9yZy8&amp;ntb=1">Bee</a></h2><div><p class="x">Buzz</p></div></li><li class="b_algo"><h2><a href="https://www.a.org/x/?b=1&amp;utm_source=q">Same</a></h2></li>"#),
-                "search.brave.com" if r.url.contains("/search") => Err("timed out".into()),
+                "search.brave.com" if r.url.contains("/search?") => Err("timed out".into()),
                 "www.google.com" => Ok(Response { status: 429, ..Default::default() }),
                 "a.org" => Ok(Response { status: 302, headers: vec![("location".into(), "/moved".into())], ..Default::default() }),
                 "search.brave.com" => html("<p>The link you followed is sending you to c.org: https://c.org/</p>"),
-                _ => html("<html><head><title>T &#39;1&#39;</title><style>p{}</style></head><body><h1>Head</h1><script>if (a<b) {}</script><p>One<br>two&nbsp;&lt;3</p><ul><li>x</li></ul></body></html>"),
+                _ => html("<html><head><title>T &#39;1&#39;</title><style>p{}</style></head><body><h1>Head</h1><script>if (a<b) {}</script><link media=\"(width >= 40rem)\" rel=x><p title='>'>One<br>two&nbsp;&lt;3</p><ul><li>x</li></ul></body></html>"),
             }
         }
     }
