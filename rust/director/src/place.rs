@@ -345,7 +345,7 @@ pub fn preview_vfx(v: &Vfx) -> Result<Vec<u8>, String> {
     let (away, up) = crate::vfx::extent(v);
     let e = Effect { kind: "vfx".into(), start: 0.0, duration: 600.0, at: None, strength: 1.0, vfx: v.id.clone(), on: String::new(), height: 0.0, yaw: 0.0, scale: 1.0, every: if v.burst { v.seconds + 0.5 } else { 0.0 }, color: None };
     let scene = json!({
-        "id": "preview", "title": "", "set": "studio", "outdoors": true, "clock": 20.5, "mood": "neutral", "x": 0.0, "t0": 0.0, "dur": 600.0, "actors": [],
+        "id": "preview", "title": "", "set": "studio", "outdoors": true, "clock": 17.6, "mood": "neutral", "x": 0.0, "t0": 0.0, "dur": 600.0, "actors": [],
         "cams": [{ "t0": 0.0, "t1": 600.0, "kind": "static", "a": { "p": [0.0, up, 0.0], "yaw": 180.0 }, "dist": away, "angle": 24.0, "height": away * 0.12, "fov": 45.0, "hand": false }],
         "says": [], "sfx": [], "fx": [{ "kind": "vfx", "t0": 0.0, "t1": 600.0, "p": [0.0, 0.0], "k": 1.0, "vfx": compile::Burst::of(v, &e) }], "enter": "cut", "exit": "cut", "cut": 0.0
     });

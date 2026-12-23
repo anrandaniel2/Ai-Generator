@@ -37,8 +37,17 @@ tap "The Empty Seat" 4; shot story; alive story
 tap "Rustudio" 4; gone "Setting up the film" 40; sleep 25; shot live; alive live
 size=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); w=${size%x*}; h=${size#*x}
 adb shell input swipe $((w * 7 / 10)) $((h / 2)) $((w * 4 / 10)) $((h / 2)) 600; sleep 4; shot live-turned
-tap "What is in the scene" 3; shot live-things; tap "Leo" 5; tap "What is in the scene" 1 || true; shot live-chosen
-tap "Turn right" 5; shot live-changed; alive live-edit
+# The editor: what is in the scene, one thing of it, an effect before it is imported, textures and a new part.
+tap "Explorer" 3; shot live-explorer; tap "Leo" 5; shot live-chosen
+tap "Properties" 3; shot live-properties
+tap "Toolbox" 3; shot live-toolbox; tap "Effects" 4; shot live-effects
+tap "Explosion" 1; gone "Loading Explosion" 20; sleep 1; for i in 1 2 3; do shot vfx-preview; done; alive vfx-preview
+tap "Import and place" 6; gone "Importing" 20; sleep 4; shot vfx-placed; alive vfx-placed
+tap "Textures" 12; shot live-textures; alive textures
+tap "Part" 2; tap "Block" 5; shot live-part; tap "Properties" 3; shot live-part-properties
+tap "Textures" 6 || { tap "Toolbox" 2; tap "Textures" 6; }; tap "Put on Part" 15; shot live-textured
+tap "Model" 2; shot live-model; tap "Scene" 2; shot live-scene; tap "Hour" 2; shot live-hour; adb shell input keyevent 4; sleep 1
+tap "View" 2; shot live-view; tap "Output" 2; shot live-output; tap "Home" 1; alive live-edit
 tap "Film" 5; shot film; alive film
 tap "Play the film" 5; gone "Building the set" 60; sleep 10; shot playing
 sleep 15; shot playing2; alive playing
@@ -63,6 +72,8 @@ curl -sSLo shizuku.apk https://github.com/RikkaApps/Shizuku/releases/download/v1
 adb shell wm size 2560x1600; adb shell wm density 280; sleep 8; shot tablet-settings; alive tablet
 adb shell input keyevent 4; sleep 2; shot tablet-story
 tap "Rustudio" 4; gone "Setting up the film" 40; sleep 25; shot tablet-live; tap "Leo" 6; shot tablet-live-chosen; alive tablet-live
+tap "Whole window" 6; shot tablet-whole; tap "Toolbox" 4; tap "Effects" 4; shot tablet-toolbox; tap "Blue flames" 4; shot tablet-vfx; tap "Back to the scene" 6
+tap "Textures" 10; shot tablet-textures; tap "View" 1; tap "Output" 3; shot tablet-output; alive tablet-editor; tap "Beside the story" 4
 tap "Film" 8; shot tablet-film
 adb shell wm size reset; adb shell wm density reset; sleep 4
 adb shell am force-stop $app; sleep 2

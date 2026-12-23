@@ -112,9 +112,10 @@ pub fn search(text: &str, kind: &str, limit: usize) -> Vec<&'static Ready> {
 /// at.
 pub fn extent(v: &Vfx) -> (f32, f32) {
     let num = |v: &Value| v.as_f64().unwrap_or(0.0) as f32;
-    let (mut r, mut top) = (2.0f32, 0.0f32);
+    let (mut r, mut top, mut low) = (2.0f32, 0.0f32, f32::MAX);
     for h in v.spec.as_array().into_iter().flatten() {
         let at = [0, 1, 2].map(|i| num(&h["at"][i]));
+        low = low.min(at[1]);
         let wide = (0..3).map(|i| num(&h["size"][i])).fold(0.0, f32::max) / 2.0;
         for m in h["make"].as_array().into_iter().flatten() {
             let p = &m["p"];
@@ -135,7 +136,8 @@ pub fn extent(v: &Vfx) -> (f32, f32) {
         }
     }
     let r = r.min(30.0);
-    ((r * 2.3 + 3.0).clamp(9.0, 60.0), (v.lift + (top * 0.35).min(9.0)).max(1.5))
+    let low = if low == f32::MAX { 0.0 } else { (low - 3.0).max(0.0) };
+    ((r * 2.3 + 3.0).clamp(9.0, 60.0), (v.lift + low + ((top - low) * 0.35).min(9.0)).max(1.5))
 }
 
 /// Reads the effect `n` of a Roblox model as a project keeps it.

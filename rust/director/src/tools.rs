@@ -1478,16 +1478,18 @@ impl Studio {
         let on = args["on_character"] == true && who.is_some();
         let scale = args["scale"].as_f64().unwrap_or(1.0).clamp(0.05, 20.0) as f32;
         let (away, up) = vfx::extent(&v);
-        let length = if v.burst { v.seconds + 0.3 } else { v.seconds.clamp(1.0, 6.0) + 3.0 };
+        let length = if v.burst { (v.seconds + 0.3).max(1.0) } else { v.seconds.clamp(1.0, 6.0) + 3.0 };
         let times: Vec<f32> = if v.burst { [0.02, 0.1, 0.22, 0.4, 0.62, 0.85].iter().map(|k| (k * v.seconds).max(0.03)).collect() } else { [0.15, 0.5, 0.8, 1.0].iter().map(|k| k * (length - 0.2)).collect() };
         let s = Scene {
             id: "~try".into(),
             environment: "studio".into(),
             duration: length,
-            clock: Some(20.0),
+            clock: Some(17.6),
             cast: who.iter().map(|w| Placement { character: w.clone(), at: Spot::Point(if on { [0.0, 0.0] } else { [(away * 0.3 * scale).clamp(3.0, 20.0), -1.0] }), facing: None, face: None }).collect(),
             effects: vec![Effect { kind: "vfx".into(), start: 0.0, duration: length, at: Some(Spot::Point([0.0, 0.0])), strength: 1.0, vfx: v.id.clone(), on: if on { who.unwrap_or_default() } else { String::new() }, height: 0.0, yaw: 0.0, scale, every: 0.0, color: parse(&args["color"])? }],
-            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: "center".into(), subject2: None, size: Size::Full, angle: 20.0, height: up * scale - 3.0, fov: 45.0, handheld: false, distance: away * scale }],
+            // Nothing to see, but something to look at.
+            objects: vec![parse(&json!({ "id": "eye", "at": [0.0, up * scale, 0.0], "solid": false, "parts": [{ "at": [0, 0, 0], "size": [0.05, 0.05, 0.05], "transparency": 1.0 }] }))?],
+            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: "eye".into(), subject2: None, size: Size::Full, angle: 20.0, height: away * scale * 0.12, fov: 45.0, handheld: false, distance: away * scale }],
             transition: Transition { enter: "cut".into(), exit: "cut".into(), seconds: 0.0 },
             ..Default::default()
         };

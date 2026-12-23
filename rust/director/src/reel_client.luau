@@ -642,8 +642,15 @@ local function sparkle(scene, e, t, playing)
 		end
 	end
 	local lit = on and (not v.once or v.every > 0 or t - e.t0 < math.min(1, e.t1 - e.t0))
+	local last = v.once and lit and gone_off(e, 0, t)
 	for _, l in r.lamps do
 		l.Enabled = lit
+		-- (a flash is brightest at once, and gone in under a second)
+		if last and l:IsA("Light") then
+			r.glow = r.glow or {}
+			r.glow[l] = r.glow[l] or l.Brightness
+			l.Brightness = r.glow[l] * math.max(0, 1 - (t - last) / 0.8) ^ 1.5
+		end
 	end
 	r.at = t
 end
