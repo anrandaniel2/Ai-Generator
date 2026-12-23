@@ -197,7 +197,8 @@ fn plan(a: &Value) -> Result<Vec<Task>, String> {
 /// Directs the story into `studio.project`. The project keeps whatever was
 /// done so far whether or not it ends well.
 pub fn direct(cfg: &Config, studio: &mut Studio, rustudio: Option<&Rustudio>, story: &str, on: Hear) -> Result<(), String> {
-    if cfg.key.trim().is_empty() {
+    // (a server on the same device may not want one)
+    if cfg.key.trim().is_empty() && !cfg.url.starts_with("http://") {
         return Err(format!("Add your {} API key in Settings first.", cfg.service));
     }
     if story.trim().is_empty() {

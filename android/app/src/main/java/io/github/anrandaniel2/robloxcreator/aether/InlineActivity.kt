@@ -81,7 +81,6 @@ internal fun InlineActivityRow(
     always: (@Composable ColumnScope.() -> Unit)? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val working = state == WorkState.Running || state == WorkState.Waiting
     val tint = when (state) {
@@ -97,15 +96,15 @@ internal fun InlineActivityRow(
     } else null
     val turn by animateFloatAsState(if (expanded) 180f else 0f, bouncySpec(), label = "activity chevron")
     val status = when (state) {
-        WorkState.Failed -> context.getString(R.string.ui_failed_64)
-        WorkState.Waiting, WorkState.Running -> context.getString(R.string.chat_working)
+        WorkState.Failed -> androidx.compose.ui.res.stringResource(R.string.ui_failed_64)
+        WorkState.Waiting, WorkState.Running -> androidx.compose.ui.res.stringResource(R.string.chat_working)
         else -> null
     }
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
                 .then(if (content != null) Modifier.clickable(role = Role.Button,
-                    onClickLabel = context.getString(if (expanded) R.string.ui_collapse else R.string.ui_expand), onClick = onToggle) else Modifier)
+                    onClickLabel = androidx.compose.ui.res.stringResource(if (expanded) R.string.ui_collapse else R.string.ui_expand), onClick = onToggle) else Modifier)
                 .semantics { status?.let { stateDescription = it } }
                 .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -133,7 +132,7 @@ internal fun InlineActivityRow(
             if (count != null && count > 1) Text("$count", style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant, modifier = Modifier.clip(RoundedCornerShape(50))
                     .background(scheme.surfaceContainerHigh).padding(horizontal = 7.dp, vertical = 2.dp))
-            if (state == WorkState.Failed) Text(context.getString(R.string.ui_failed_64),
+            if (state == WorkState.Failed) Text(androidx.compose.ui.res.stringResource(R.string.ui_failed_64),
                 style = MaterialTheme.typography.labelSmall, color = scheme.error)
             trailing?.invoke()
             if (content != null) Icon(Icons.Filled.KeyboardArrowDown, null,

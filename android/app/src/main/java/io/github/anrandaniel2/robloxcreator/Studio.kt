@@ -62,7 +62,12 @@ class Studio(app: Application) : AndroidViewModel(app) {
     var section by mutableStateOf("")
 
     /** What is being typed to the director. */
-    var draft by mutableStateOf("")
+    private val drafts = mutableStateMapOf<String, String>()
+
+    /** What is being written, kept for each film and for the next new one. */
+    var draft: String
+        get() = drafts[if (project == null) "" else openId] ?: ""
+        set(v) { drafts[if (project == null) "" else openId] = v }
     var message by mutableStateOf<String?>(null)
     var busy by mutableStateOf<String?>(null)
         private set
@@ -366,12 +371,14 @@ class Studio(app: Application) : AndroidViewModel(app) {
             val id = (api("project.new", obj("title" to "")) as JSONObject).getString("id")
             refreshProjects()
             open(id)
+            draft = story
             page = Page.Story
         }
         val all = JSONObject()
         services.forEach { all.put(it.text("id"), keyOf(it.text("id"))) }
         api("direct", obj("story" to story, "keys" to all, "mcp_token" to keys["mcp"]))
         draft = ""
+        drafts.remove("")
         atWork = openId
         directing = true
     }
@@ -445,6 +452,7 @@ class Studio(app: Application) : AndroidViewModel(app) {
     var exporting by mutableStateOf<Float?>(null)
         private set
     var exportOpen by mutableStateOf(false)
+    var pictureOpen by mutableStateOf(false)
     var exported by mutableStateOf<File?>(null)
         private set
     private var exportJob: Job? = null

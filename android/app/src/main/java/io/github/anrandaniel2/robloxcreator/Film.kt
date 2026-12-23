@@ -37,7 +37,6 @@ fun Film(s: Studio) {
     var pick by remember { mutableStateOf<Pick?>(null) }
     var sceneSheet by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
-    var shaping by remember { mutableStateOf(false) }
     val starts = remember(s.project) { s.scenes.runningFold(0f) { t, sc -> t + sc.number("duration") } }
     val showing = s.shown == "film"
     // The scene on screen is the one on the timeline while the film runs.
@@ -45,7 +44,7 @@ fun Film(s: Studio) {
         if (showing && s.engine.optBoolean("playing")) s.scenes.indexOfFirst { it.text("id") == s.engine.text("scene") }.takeIf { it >= 0 }?.let { s.sceneIndex = it }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         val (w, h) = s.frame.size(720)
         // An upright film leaves room for its timeline.
         BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black), Alignment.Center) {
@@ -80,12 +79,13 @@ fun Film(s: Studio) {
                     if (i == s.sceneIndex) sceneSheet = true
                     else {
                         s.sceneIndex = i
-                        if (showing && !s.stale) s.seek(starts[i])
+                        // (its first moment may still be black, fading in)
+                        if (showing && !s.stale) s.seek(starts[i] + if (s.engine.optBoolean("playing")) 0f else minOf(1f, sc.number("duration") / 4))
                     }
                 }, { Text("${i + 1}. ${sc.text("title").ifEmpty { sc.text("id") }}") }, trailingIcon = if (i == s.sceneIndex) ({ Icon(Icons.Default.Tune, "Scene settings", Modifier.size(18.dp)) }) else null)
             }
             AssistChip({ newScene(s); sceneSheet = true }, { Text("Scene") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
-            AssistChip({ shaping = true }, { Text("${s.frame}") }, leadingIcon = { Icon(Icons.Default.AspectRatio, null, Modifier.size(18.dp)) })
+            AssistChip({ s.pictureOpen = true }, { Text("${s.frame}") }, leadingIcon = { Icon(Icons.Default.AspectRatio, null, Modifier.size(18.dp)) })
         }
         val scene = s.scene
         if (scene == null) {
@@ -113,7 +113,7 @@ fun Film(s: Studio) {
     pick?.let { p -> EventSheet(s, p, max(0f, if (showing) s.engine.number("time") - starts[s.sceneIndex] else 0f)) { pick = null } }
     if (sceneSheet && s.scene != null) SceneSheet(s) { sceneSheet = false }
     if (s.exportOpen) ExportSheet(s) { s.exportOpen = false }
-    if (shaping) PictureSheet(s) { shaping = false }
+    if (s.pictureOpen) PictureSheet(s) { s.pictureOpen = false }
 }
 
 @Composable

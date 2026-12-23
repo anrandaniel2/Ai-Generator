@@ -41,7 +41,7 @@ tap "Film" 5; shot film; alive film
 tap "Play the film" 5; gone "Building the set" 60; sleep 10; shot playing
 sleep 15; shot playing2; alive playing
 tap "Pause" 2
-tap "2. The empty seat" 8; shot scene2; tap "crane down, Leo" 2 || tap "static" 2; shot shot-sheet; adb shell input keyevent 4; sleep 2
+tap "2. The empty seat" 8; shot scene2; tap "static, door" 2; shot shot-sheet; adb shell input keyevent 4; sleep 2
 tap "More" 2; shot more; tap "Cast" 3; shot cast; tap "Leo" 12; gone "Dressing" 30; sleep 8; shot character; alive character; adb shell input keyevent 4; sleep 2
 tap "More" 2; tap "Animations" 3; shot animations; tap "dancing" 2; tap "Air Dance" 15; gone "Loading the animation" 30; sleep 6; shot preview; alive preview; adb shell input keyevent 4; sleep 2
 adb shell input keyevent 4; sleep 2
@@ -75,10 +75,42 @@ adb shell "run-as $app sh -c 'mkdir -p files/projects/short; cat /data/local/tmp
 adb shell am start -W -n $app/.MainActivity; sleep 20
 gone "Downloading Roblox" 30
 tap "Open the sidebar" 2; tap "Short" 4; shot short
-tap "More" 2; tap "Export" 3; tap "720p" 2; tap "480p" 2; tap "Make the video" 10; shot exporting
+tap "More" 2; tap "Export" 3; tap "1920" 2; shot sizes; tap "× 480" 2; tap "Make the video" 10; shot exporting
 gone "Keep Roblox Creator open" 200; sleep 3; shot exported; alive export
 adb exec-out run-as $app cat cache/exports/film.mp4 > emu/film.mp4
 ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,duration,sample_rate -of compact emu/film.mp4
 ffmpeg -v error -y -ss 1.5 -i emu/film.mp4 -frames:v 1 emu/99-exported-frame.png
+
+# A film directed by a model that always says the same, first on a phone and
+# then on a tablet in the light theme.
+python3 tools/stand-in-model.py 8099 6 > stand-in.txt 2>&1 &
+adb reverse tcp:8099 tcp:8099
+direct() {
+  adb shell am force-stop $app; sleep 2
+  printf '{"provider":"stand-in","model":"stand-in/one","providers":[{"id":"stand-in","name":"Stand-in","url":"http://127.0.0.1:8099/v1"}],"look":{"theme":"%s","palette":"%s","wavy":true}}' $1 $2 > s.json
+  adb push s.json /data/local/tmp/s.json; adb shell "run-as $app sh -c 'cat /data/local/tmp/s.json > files/settings.json'"
+  adb shell am start -W -n $app/.MainActivity; sleep 20
+  tap "Something in the forest" 2; tap "Make the film" 1
+}
+direct black FOREST
+for i in 1 2 3; do shot directing; sleep 4; done
+tap "Rustudio" 1; for i in 1 2 3 4; do shot directing-live; sleep 5; done
+tap "Story" 1; for i in 1 2 3; do shot directing-helpers; sleep 3; done
+tap "Allow" 2; for i in 1 2 3 4; do shot directing-end; sleep 6; done; alive directing
+tap "one" 4; shot models; adb shell input keyevent 4; sleep 2
+
+adb shell wm size 2560x1600; adb shell wm density 280; sleep 6
+direct light OCEAN
+tap "Rustudio" 1; for i in $(seq 9); do shot tablet-directing; sleep 5; done
+tap "Allow" 3; for i in 1 2 3; do shot tablet-end; sleep 7; done; alive tablet-directing
+tap "Film" 12; shot tablet-upright; alive upright
+adb shell wm size reset; adb shell wm density reset; sleep 5
+cat stand-in.txt
+
+# With animations on, which the runner turns off: is anything moving?
+for k in window_animation transition_animation animator_duration; do adb shell settings put global ${k}_scale 1; done
+adb shell am force-stop $app; sleep 1; adb shell am start -W -n $app/.MainActivity; sleep 20
+at=$(where "Open the sidebar"); (sleep 2; adb shell input tap $at; sleep 3; adb shell input keyevent 4) &
+adb shell screenrecord --time-limit 8 /sdcard/m.mp4; adb exec-out cat /sdcard/m.mp4 > emu/moving.mp4
 echo "--- log"
 adb logcat -d | grep -iE "robloxcreator|rustudio|reel|wgpu|panick|FATAL|AndroidRuntime|DEBUG  *:" | grep -v "legacy textures" | tail -90 | cut -c1-260

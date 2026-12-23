@@ -333,14 +333,13 @@ private fun Composer(s: Studio, modifier: Modifier) {
                         ExpressiveDropdownMenuItem({ Text("What the director may do") }, { plus = false; s.settings("permissions") }, leadingIcon = { Icon(Icons.Outlined.Shield, null) })
                     }
                 }
-                Row(
-                    Modifier.weight(1f, false).clip(CircleShape).clickable(role = Role.Button) { models = true }.heightIn(min = 40.dp).padding(horizontal = 12.dp),
+                Box(Modifier.weight(1f)) { Row(
+                    Modifier.clip(CircleShape).clickable(role = Role.Button) { models = true }.heightIn(min = 40.dp).padding(horizontal = 12.dp),
                     Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
                 ) {
-                    Text(s.settings.text("model").substringAfterLast('/').ifEmpty { "Choose a model" }, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.settings.text("model").substringAfterLast('/').ifEmpty { "Choose a model" }, Modifier.weight(1f, false), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Icon(Icons.Outlined.KeyboardArrowDown, "Choose the model", Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.weight(0.01f))
+                } }
                 SendButton(can, s.directing) {
                     if (s.directing) s.stopDirecting() else {
                         focus.clearFocus()
@@ -390,7 +389,7 @@ private fun Empty(s: Studio, modifier: Modifier) {
             Mark(52.dp)
             Text(s.project?.text("title") ?: "", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
             Text(s.project?.text("story") ?: "", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 6, overflow = TextOverflow.Ellipsis)
-            Quiet("${s.scenes.size} scenes · ${s.frame}")
+            Quiet("${s.scenes.size} ${if (s.scenes.size == 1) "scene" else "scenes"} · ${s.frame}")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ s.page = Page.Film }) { Text("Watch") }
                 FilledTonalButton({ s.page = Page.Live }) { Text("Adjust in Rustudio") }

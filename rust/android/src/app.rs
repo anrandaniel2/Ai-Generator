@@ -932,7 +932,7 @@ impl App {
             let or = |own: &str, else_: &str| if own.is_empty() { else_.to_string() } else { own.to_string() };
             let (provider, model) = (or(&s.helpers.provider, &s.provider), or(&s.helpers.model, &s.model));
             let config = s.config(&provider, &model, keys)?;
-            if config.key.is_empty() && !cfg.key.is_empty() {
+            if config.key.is_empty() && !config.url.starts_with("http://") && !cfg.key.is_empty() {
                 return Err(format!("Add your {} API key in Settings, or let the helpers use the director's model.", config.service));
             }
             cfg.helpers = Some(agent::Helpers { config: Box::new(config), act: s.helpers.act, at_once: s.helpers.at_once.clamp(1, 6) });

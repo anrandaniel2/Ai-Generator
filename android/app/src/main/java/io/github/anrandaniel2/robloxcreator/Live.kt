@@ -416,7 +416,7 @@ private fun Chosen(s: Studio, t: JSONObject, live: JSONObject) {
                 Box(Modifier.size(36.dp).background(scheme.primaryContainer, RoundedCornerShape(12.dp)), Alignment.Center) { Icon(symbol(t.text("kind")), null, Modifier.size(19.dp), tint = scheme.onPrimaryContainer) }
                 Column(Modifier.weight(1f)) {
                     Text(t.text("name"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (lineup) "In the line-up; not placed yet" else "Drag it, or pull its arrows and ring", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1)
+                    Text(if (lineup) "In the line-up; not placed yet" else "Drag it, or pull its arrows and ring", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 2)
                 }
                 ExpressiveIconButton({ s.work { api("live.select", obj("id" to id, "go" to true)) } }) { Icon(Icons.Outlined.CenterFocusStrong, "Look at it", Modifier.size(19.dp)) }
                 ExpressiveIconButton({ s.work { api("live.select", obj("id" to "")) } }) { Icon(Icons.Outlined.Close, "Let go", Modifier.size(19.dp)) }

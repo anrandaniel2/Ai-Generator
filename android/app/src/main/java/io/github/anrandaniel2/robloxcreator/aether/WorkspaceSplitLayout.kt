@@ -32,7 +32,7 @@ internal fun WorkspaceSplitLayout(
     chat: @Composable () -> Unit,
     panel: @Composable () -> Unit,
 ) {
-    val uiContext = androidx.compose.ui.platform.LocalContext.current
+    val resize = androidx.compose.ui.res.stringResource(R.string.ui_resize_workspace_panes)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val available = (maxWidth.value - 24f).coerceAtLeast(1f)
@@ -48,7 +48,7 @@ internal fun WorkspaceSplitLayout(
             if (wide && panelVisible) {
                 Box(Modifier.width(24.dp).fillMaxHeight()
                     .semantics {
-                        contentDescription = uiContext.getString(R.string.ui_resize_workspace_panes)
+                        contentDescription = resize
                         progressBarRangeInfo = ProgressBarRangeInfo(fraction, minimum..maximum)
                         setProgress { onResize(it.coerceIn(minimum, maximum)); true }
                     }

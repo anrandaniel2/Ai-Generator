@@ -151,7 +151,7 @@ private fun Side(s: Studio, title: String, split: Boolean, content: @Composable 
     var shown by remember(title) { mutableStateOf(false) }
     LaunchedEffect(title) { shown = true }
     AnimatedVisibility(shown, enter = fadeIn(tween(240)) + slideInHorizontally(tween(240)) { it / 14 }) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Row(Modifier.padding(start = 4.dp, end = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 ExpressiveIconButton({ s.back() }) { Icon(if (split) Icons.Outlined.Close else Icons.AutoMirrored.Outlined.ArrowBack, if (split) "Close" else "Back", Modifier.size(20.dp)) }
                 Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -185,6 +185,7 @@ private fun Header(s: Studio, menu: (() -> Unit)?, split: Boolean) {
                         ExpressiveDropdownMenuItem({ Text("Redo") }, close { s.redo() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) }, enabled = s.canRedo)
                         ExpressiveDropdownMenuItem({ Text("Cast") }, close { s.page = Page.Cast }, leadingIcon = { Icon(Icons.Outlined.Groups, null) })
                         ExpressiveDropdownMenuItem({ Text("Animations") }, close { s.page = Page.Animations }, leadingIcon = { Icon(Icons.Outlined.DirectionsRun, null) })
+                        ExpressiveDropdownMenuItem({ Text("${s.frame}") }, close { s.page = Page.Film; s.pictureOpen = true }, leadingIcon = { Icon(Icons.Outlined.AspectRatio, null) })
                         ExpressiveDropdownMenuItem({ Text("Export") }, close { s.page = Page.Film; s.exportOpen = true }, leadingIcon = { Icon(Icons.Outlined.IosShare, null) }, enabled = s.scenes.isNotEmpty() && !s.directing)
                     }
                 }

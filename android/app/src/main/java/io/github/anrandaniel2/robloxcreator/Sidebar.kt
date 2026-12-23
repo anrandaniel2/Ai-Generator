@@ -130,7 +130,7 @@ fun Sidebar(s: Studio, wide: Boolean, opened: Boolean, onClose: () -> Unit) {
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SidebarToolTile("Animations", Icons.Outlined.DirectionsRun, Modifier.weight(1f), s.page == Page.Animations) { go { s.page = Page.Animations } }
+                    SidebarToolTile("Animations", Icons.Outlined.DirectionsRun, Modifier.weight(1.5f), s.page == Page.Animations) { go { s.page = Page.Animations } }
                     if (s.project != null) SidebarToolTile("Cast", Icons.Outlined.Groups, Modifier.weight(1f), s.page == Page.Cast) { go { s.page = Page.Cast } }
                 }
                 SidebarFooterPill("Settings", Icons.Outlined.Settings, s.page == Page.Settings, Modifier.fillMaxWidth()) { go { s.settings() } }
