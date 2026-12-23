@@ -45,7 +45,24 @@ pub struct Stage {
     /// Simulated seconds shown to egui while the step is fixed.
     clock: f64,
     log_seen: usize,
+    /// Whether the film's particles can be aged; see `AGES`.
+    ages: bool,
 }
+
+/// Only Roblox's own scripts may fast-forward particles, so the film's script
+/// leaves what it wants aged in a list. It is done a frame later: particles
+/// have to be there first.
+const AGES: &str = "
+shared.ReelAges = {}
+local step = game:GetService('RunService').RenderStepped
+local now = {}
+while true do
+    step:Wait()
+    for _, a in now do
+        if a[1].Parent then a[1]:FastForward(a[2]) end
+    end
+    now, shared.ReelAges = shared.ReelAges, {}
+end";
 
 fn device() -> Result<(wgpu::Instance, egui_wgpu::RenderState), String> {
     let make = |config: &egui_wgpu::WgpuConfiguration| {
@@ -122,7 +139,7 @@ impl Stage {
         game.keep_game_settings = false;
         let target = target(&rs, size);
         let now = Instant::now();
-        Ok(Stage { ctx, instance, rs, game, target, window: None, lines: vec![], private: false, events: vec![egui::Event::WindowFocused(true)], started: now, last: now, clock: 0.0, log_seen: 0 })
+        Ok(Stage { ctx, instance, rs, game, target, window: None, lines: vec![], private: false, events: vec![egui::Event::WindowFocused(true)], started: now, last: now, clock: 0.0, log_seen: 0, ages: false })
     }
 
     pub fn gpu(&self) -> String {
@@ -175,6 +192,7 @@ impl Stage {
         self.game.use_saved_camera();
         self.game.fixed_dt = sim_clock(fixed);
         self.game.start_play(RunMode::Play, &mut (), true, None);
+        self.ages = false;
         self.last = Instant::now();
         if self.game.is_playing() { Ok(()) } else { Err(self.errors().pop().unwrap_or_else(|| "the film didn't start".into())) }
     }
@@ -197,6 +215,12 @@ impl Stage {
         let dt = now.duration_since(self.last).as_secs_f32().min(0.25);
         self.last = now;
         self.clock += self.game.fixed_dt.unwrap_or(dt) as f64;
+        if !self.ages && self.ready() {
+            self.ages = true;
+            if let Some(e) = self.game.run_luau_as(Side::Client, AGES, rustudio_engine::runtime::security::CORE) {
+                eprintln!("particles can't be aged: {e}");
+            }
+        }
         if rustudio_engine::fallback::poll(&self.ctx) {
             rustudio_engine::ti::install(&self.ctx);
         }
@@ -446,7 +470,7 @@ impl Stage {
         self.set("ReelSeek", &format!("{time}"));
         let until = Instant::now() + limit;
         let mut calm = 0;
-        while calm < 4 && Instant::now() < until {
+        while calm < 6 && Instant::now() < until {
             self.frame();
             calm = if self.game.assets.busy() || self.game.materials_busy() { 0 } else { calm + 1 };
         }

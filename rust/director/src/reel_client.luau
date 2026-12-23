@@ -554,6 +554,15 @@ local function gone_off(e, delay, t)
 	return first + n * every, n + 1
 end
 
+-- Particles as they are some seconds after they came. In the app the host does
+-- it, as only Roblox's own scripts may; elsewhere they start when they are seen.
+local function age(puff, seconds)
+	local ages = shared.ReelAges
+	if ages and seconds > 0.01 then
+		table.insert(ages, { puff, math.round(seconds * 60) })
+	end
+end
+
 local function sparkle(scene, e, t, playing)
 	local r = rigs[e]
 	local late = e.t1 + (r and r.tail or 0)
@@ -613,17 +622,9 @@ local function sparkle(scene, e, t, playing)
 		if emit then
 			local last, n = gone_off(e, delay, t)
 			if jump then
-				local every = v.every
-				-- (what is left of the goes before this one, too)
-				local back = every > 0 and math.min(n - 1, math.floor(life / every)) or 0
 				if last and t - last <= life then
-					for i = back, 0, -1 do
-						puff:Emit(math.round(emit * e.k))
-						local ahead = i > 0 and every or t - last
-						if ahead > 0.01 then
-							puff:FastForward(math.round(ahead * 60))
-						end
-					end
+					puff:Emit(math.round(emit * e.k))
+					age(puff, t - last)
 				end
 			elseif n > (p.n or 0) then
 				puff:Emit(math.round(emit * e.k))
@@ -634,11 +635,10 @@ local function sparkle(scene, e, t, playing)
 				p.rate = puff.Rate
 				puff.Rate = p.rate * e.k
 			end
-			if jump then
-				puff.Enabled = true
-				puff:FastForward(math.round(math.clamp(t - e.t0, 0, life) * 60))
-			end
 			puff.Enabled = on
+			if jump and on then
+				age(puff, math.min(t - e.t0, life))
+			end
 		end
 	end
 	local lit = on and (not v.once or v.every > 0 or t - e.t0 < math.min(1, e.t1 - e.t0))
@@ -655,7 +655,11 @@ local function effects(scene, t, focus, playing)
 			local on = s == scene and t >= e.t0 and t <= e.t1
 			if e.vfx then
 				if s == scene then
-					sparkle(scene, e, t, playing)
+					local ok, why = pcall(sparkle, scene, e, t, playing)
+					if not ok and not e.wrong then
+						e.wrong = true
+						warn("Reel: an effect doesn't play: " .. tostring(why))
+					end
 				elseif rigs[e] then
 					rigs[e].box:Destroy()
 					rigs[e] = nil
