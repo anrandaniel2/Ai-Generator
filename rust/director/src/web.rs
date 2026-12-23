@@ -375,7 +375,8 @@ impl Browser {
             let body = String::from_utf8_lossy(&r.body);
             let p = if kind.contains("html") { readable(&body) } else { (String::new(), body.into_owned()) };
             // Brave's own page between a result and its site: it names the site.
-            if at.starts_with(BRAVE) && let Some(to) = p.1.split_once("is sending you to ").and_then(|t| t.1.split_whitespace().find(|w| w.starts_with("https://") || w.starts_with("http://"))) {
+            let next = || p.1.split_once("is sending you to ")?.1.split_whitespace().find(|w| w.starts_with("https://") || w.starts_with("http://"));
+            if let Some(to) = at.starts_with(BRAVE).then(next).flatten() {
                 at = to.into();
                 continue;
             }
