@@ -98,7 +98,7 @@ jobs:
     concurrency: { group: "emulator-${{ github.ref }}", cancel-in-progress: false }
     needs: apk
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

@@ -1196,6 +1196,10 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
     if let Some(why) = e.material.as_deref().and_then(|m| sets::no_material(project, m)) {
         return Err(why);
     }
+    // A photographed surface is multiplied with the colour under it, so it is
+    // put on white to look like itself. A colour given with it still tints it.
+    let white = Edit { color: Some([255; 3]), ..e.clone() };
+    let e = if e.color.is_none() && e.material.as_deref().is_some_and(|m| m.starts_with("texture:")) { &white } else { e };
     let d = e.by.unwrap_or([0.0; 3]);
     let turn = e.turn.unwrap_or(0.0);
     let k = e.scale.unwrap_or(1.0);
@@ -1631,6 +1635,10 @@ mod tests {
         assert_eq!(change(&mut p, &l, &scene, &id, 0.0, &e).unwrap(), id);
         let o = p.scenes[0].objects.last().unwrap();
         assert_eq!((o.parts[0].size, o.parts[0].shape, o.parts[0].transparency, o.parts[0].text.as_str()), ([6.0, 1.0, 2.0], Form::Wedge, 0.5, "hello"));
+        p.textures.push(serde_json::from_value(json!({ "id": "oak", "name": "Oak", "studs": 6.0, "maps": { "color": "https://dl.polyhaven.org/oak.jpg" } })).unwrap());
+        change(&mut p, &l, &scene, &id, 0.0, &Edit { material: Some("texture:oak".into()), ..Default::default() }).unwrap();
+        let b = &p.scenes[0].objects.last().unwrap().parts[0];
+        assert_eq!((b.material.as_str(), b.color), ("texture:oak", [255; 3]));
     }
 
     #[test]
