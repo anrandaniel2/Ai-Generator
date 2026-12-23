@@ -86,14 +86,14 @@ fun App(s: Studio) {
                 },
             ) {
                 Row(Modifier.fillMaxSize()) {
-                    AnimatedVisibility(wide && beside, enter = expandHorizontally(expressiveSpatialSpec()) + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
+                    AnimatedVisibility(wide && beside && !(s.whole && s.page == Page.Live), enter = expandHorizontally(expressiveSpatialSpec()) + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
                         Row {
                             Box(Modifier.width(280.dp).fillMaxHeight()) { Sidebar(s, true, beside) { beside = false } }
                             VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         }
                     }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
-                        val menu: (() -> Unit)? = if (!wide) ({ scope.launch { drawer.open() }; Unit }) else if (!beside) ({ beside = true }) else null
+                        val menu: (() -> Unit)? = if (!wide) ({ scope.launch { drawer.open() }; Unit }) else if (!beside || s.whole && s.page == Page.Live) ({ beside = true; s.whole = false }) else null
                         when {
                             s.fatal != null -> Notice("Roblox Creator couldn't start", s.fatal!!)
                             !s.started -> Box(Modifier.fillMaxSize(), Alignment.Center) { Mark(64.dp) }
@@ -127,7 +127,7 @@ private fun Workspace(s: Studio, menu: (() -> Unit)?) {
             Header(s, menu, split)
             AnimatedVisibility(s.phase == "installing" || s.phase == "starting", enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { Setup(s) }
             WorkspaceSplitLayout(
-                split, panel, fraction, { fraction = it },
+                split && !(s.whole && s.page == Page.Live), panel, fraction, { fraction = it },
                 chat = { Story(s) },
                 panel = {
                     when (s.page) {

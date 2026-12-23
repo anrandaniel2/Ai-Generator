@@ -986,6 +986,17 @@ fn describe(project: &Project, v: &View, i: &Item) -> Value {
                 out["scale"] = json!(o.scale);
                 out["parts"] = o.parts.len().into();
                 out["solid"] = o.solid.into();
+                if let [b] = &o.parts[..] {
+                    // Made of one part, it is that part.
+                    out["transparency"] = json!(b.transparency);
+                    out["light"] = json!(b.light);
+                    out["turn"] = json!(b.turn);
+                    out["text"] = b.text.clone().into();
+                    if let Some(p) = s.items.iter().find(|p| p.parent == i.id) {
+                        out["form"] = json!(p.form);
+                        out["size"] = json!(p.s.map(round));
+                    }
+                }
                 if let Some(b) = o.parts.iter().max_by(|a, b| (a.size[0] * a.size[1] * a.size[2]).total_cmp(&(b.size[0] * b.size[1] * b.size[2]))) {
                     out["color"] = json!(b.color);
                     out["material"] = b.material.clone().into();
@@ -1248,7 +1259,12 @@ fn make(project: &mut Project, lib: &Library, scene: &str, id: &str, t: f32, e: 
                 list.push(o);
                 return Ok(next);
             }
-            let o = &mut list[i];
+            // What only a part has goes to the only part there is.
+            if list[i].parts.len() == 1 && (e.size.is_some() || e.angles.is_some() || e.shape.is_some() || e.transparency.is_some() || e.light.is_some() || e.text.is_some()) {
+                let part = Edit { size: e.size, angles: e.angles, shape: e.shape, transparency: e.transparency, light: e.light, text: e.text.clone(), ..Default::default() };
+                make(project, lib, scene, &format!("brick:{key}#0"), t, &part)?;
+            }
+            let o = &mut project.scene_mut(scene).unwrap().objects[i];
             o.at = add(o.at, d).map(round);
             o.yaw = (o.yaw + turn).rem_euclid(360.0);
             o.scale = round((o.scale * k).clamp(0.05, 20.0));
@@ -1603,6 +1619,18 @@ mod tests {
         v.touch("down", [0.5, 0.95], WIDE);
         v.touch("move", [0.7, 0.95], WIDE);
         assert!(v.touch("up", [0.7, 0.95], WIDE).is_none() && v.want.yaw != yaw);
+    }
+
+    #[test]
+    fn an_object_of_one_part_is_that_part() {
+        let l = library();
+        let mut p = project();
+        let scene = p.scenes[0].id.clone();
+        let id = insert(&mut p, &l, &scene, "part:block", [2.0, 0.0, 2.0], 0.0).unwrap();
+        let e = Edit { size: Some([6.0, 1.0, 2.0]), shape: Some(Form::Wedge), transparency: Some(0.5), text: Some("hello".into()), ..Default::default() };
+        assert_eq!(change(&mut p, &l, &scene, &id, 0.0, &e).unwrap(), id);
+        let o = p.scenes[0].objects.last().unwrap();
+        assert_eq!((o.parts[0].size, o.parts[0].shape, o.parts[0].transparency, o.parts[0].text.as_str()), ([6.0, 1.0, 2.0], Form::Wedge, 0.5, "hello"));
     }
 
     #[test]

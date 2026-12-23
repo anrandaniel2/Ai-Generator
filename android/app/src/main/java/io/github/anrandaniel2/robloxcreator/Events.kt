@@ -120,7 +120,22 @@ fun EventSheet(s: Studio, pick: Pick, at: Float, onClose: () -> Unit) {
                 Toggle("Repeats", draft.optBoolean("looped"), { set("looped", it) })
             }
             "effects" -> {
-                choice("Effect", "kind", s.choices.optJSONArray("effects").strings().map { it to it })
+                // The film's own effects stand beside the built-in ones.
+                val own = s.project.list("vfx")
+                Choice(
+                    "Effect", if (draft.text("kind") == "vfx") "vfx:${draft.text("vfx")}" else draft.text("kind"),
+                    own.map { "vfx:${it.text("id")}" to it.text("name") } + s.choices.optJSONArray("effects").strings().filter { it != "vfx" }.map { it to it },
+                    { v ->
+                        val vfx = v.removePrefix("vfx:").takeIf { it != v }
+                        draft = draft.copy().put("kind", if (vfx != null) "vfx" else v).apply {
+                            if (vfx == null) listOf("vfx", "on", "height", "scale", "every", "color").forEach(::remove)
+                            else {
+                                put("vfx", vfx)
+                                if (own.firstOrNull { it.text("id") == vfx }?.optBoolean("burst") == true) put("duration", 0)
+                            }
+                        }
+                    }, wide,
+                )
                 Choice("Where", if (draft.has("at")) draft.text("at") else "", listOf("" to "Middle of the set") + cast + marks, { set("at", it.ifEmpty { null }) }, wide)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     number("Starts", "start", "s")

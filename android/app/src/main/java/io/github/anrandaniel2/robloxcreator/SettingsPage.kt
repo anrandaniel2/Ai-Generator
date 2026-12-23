@@ -568,7 +568,7 @@ private fun About(s: Studio) {
         }
         Text("Free software under the GNU GPL version 3. Its engine is Rustudio, by the Rustudio contributors, also under GPL-3.0.")
         Text("The look and many of its components come from Aether, Copyright (c) 2026 Sanuu7, used under the MIT License. The text is set in Google Sans Flex (SIL Open Font License); some icons are from Lucide (ISC License).")
-        Text("Songs and sounds are by many artists who gave them to the public domain (CC0), mostly on OpenGameArt and FreePD. Commands on the phone run through Shizuku (Apache License 2.0).")
+        Text("Songs and sounds are by many artists who gave them to the public domain (CC0), mostly on OpenGameArt and FreePD. Textures come from Poly Haven and particle sprites from Kenney (kenney.nl), both CC0; ready-made effects are by KanzeroG (roblox-vfx-animation) and from steal-a-template, both under the MIT License. Commands on the phone run through Shizuku (Apache License 2.0).")
         if (s.engine.text("gpu").isNotEmpty()) Quiet("Drawing with ${s.engine.text("gpu")}")
     }
     SettingsGroup(Modifier.settingsEntrance(1)) {
@@ -576,6 +576,7 @@ private fun About(s: Studio) {
             "Source code and licences" to "https://github.com/anrandaniel2/Ai-Generator",
             "Rustudio" to "https://github.com/rustudio-org/rustudio",
             "Aether" to "https://github.com/aether-aiagent/aether",
+            "Poly Haven" to "https://polyhaven.com",
         ).forEach { (name, url) -> item({ browse(url) }) { SettingsItemRow(name, trailing = { Icon(Icons.Rounded.OpenInNew, null, Modifier.size(18.dp)) }) } }
     }
 }

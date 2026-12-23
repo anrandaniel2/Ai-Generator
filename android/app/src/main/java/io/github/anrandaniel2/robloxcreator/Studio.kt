@@ -121,7 +121,8 @@ class Studio(app: Application) : AndroidViewModel(app) {
 
     /** Counts conversations, so an answer about the last one isn't taken for this one. */
     private var talk = 0
-    var pickFor by mutableStateOf<String?>(null)
+    /** The editor has the whole window; the conversation is put away. */
+    var whole by mutableStateOf(false)
 
     /** Whether the app is on the screen. */
     var visible = false
@@ -228,9 +229,14 @@ class Studio(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var maps = ""
+
     private fun take(p: JSONObject) {
         project = p.getJSONObject("project")
         timeline = p.getJSONObject("timeline")
+        // The film's own maps are among the sets to choose from.
+        val now = project.list("maps").joinToString { "${it.text("id")} ${it.text("name")}" }
+        if (now != maps) viewModelScope.launch { runCatching { choices = api("choices") as JSONObject; maps = now } }
         sceneIndex = sceneIndex.coerceIn(0, (scenes.size - 1).coerceAtLeast(0))
         revision++
     }
@@ -303,6 +309,14 @@ class Studio(app: Application) : AndroidViewModel(app) {
         shown = ""
     }
 
+    /** Plays an effect that isn't in the film yet, in place of the live view. */
+    suspend fun tryVfx(which: JSONObject): JSONObject = turns.withLock {
+        shown = ""
+        val v = api("vfx.open", which) as JSONObject
+        api("play", obj("on" to true))
+        v
+    }
+
     // Editing ---------------------------------------------------------------
 
     fun edit(change: (JSONObject) -> Unit) {
@@ -328,9 +342,13 @@ class Studio(app: Application) : AndroidViewModel(app) {
     fun redo() = work { take(api("redo") as JSONObject) }
 
     /** One of the director's own tools, used by hand. */
-    fun tool(name: String, args: JSONObject, what: String? = null) = work(what) {
-        api("tool", obj("name" to name, "args" to args, "keys" to allKeys()))
+    fun tool(name: String, args: JSONObject, what: String? = null) = work(what) { use(name, args) }
+
+    /** The same, for its answer. */
+    suspend fun use(name: String, args: JSONObject): JSONObject {
+        val r = api("tool", obj("name" to name, "args" to args, "keys" to allKeys()))
         take(api("project") as JSONObject)
+        return r as? JSONObject ?: JSONObject()
     }
 
     // The engine ------------------------------------------------------------

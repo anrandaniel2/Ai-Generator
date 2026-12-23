@@ -265,6 +265,7 @@ def main():
             name, kind, tags, lift = named
             out.append({"name": name, "kind": kind, "tags": tags, "from": src, "lift": lift, "burst": burst, "seconds": seconds, "spec": spec})
     for e in out:
+        e["name"] = e["name"][:1].upper() + e["name"][1:]
         e["key"] = re.sub(r"[^a-z0-9]+", "-", e["name"].lower()).strip("-")
     twice = [e["key"] for e in out if sum(o["key"] == e["key"] for o in out) > 1]
     assert not twice, twice

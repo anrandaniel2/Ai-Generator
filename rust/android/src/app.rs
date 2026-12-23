@@ -939,6 +939,7 @@ impl App {
                 self.live_off()?.open(&place::preview_vfx(&v)?)?;
                 json!({ "name": v.name, "by": v.by, "once": v.burst, "seconds": v.seconds, "lost": lost })
             }
+            "vfx.search" => vfx::search(a["text"].as_str().unwrap_or(""), a["kind"].as_str().unwrap_or(""), 400).into_iter().map(|e| e.brief()).collect(),
             // With their pictures, which the director's own tool leaves out.
             "textures.search" => json!(textures::search(&*self.http, a["text"].as_str().unwrap_or(""), 60)?),
             "engine.close" => {
@@ -1037,7 +1038,8 @@ impl App {
                 let edit: view::Edit = arg(a, "edit")?;
                 let (scene, id, t) = {
                     let v = lock(&e.view);
-                    (v.scene().to_string(), v.selected().to_string(), v.time)
+                    // (a field left by choosing something else is still about what it was)
+                    (v.scene().to_string(), a["id"].as_str().map_or_else(|| v.selected().to_string(), String::from), v.time)
                 };
                 self.by_hand(&scene, &id, t, &edit)?;
                 Value::Null
