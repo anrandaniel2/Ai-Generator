@@ -259,7 +259,7 @@ fun LiveView(s: Studio, wide: Boolean) {
                         }
                         Column(Modifier.weight(1f).fillMaxHeight()) {
                             Viewport(e, ready, true, Modifier.weight(1f).fillMaxWidth())
-                            Clock(e)
+                            if (e.trying != null) Trying(e) else Clock(e)
                             if (both && Dock.Output in e.docks) {
                                 HorizontalDivider(color = Rs.line)
                                 Panel(Dock.Output, e, Modifier.fillMaxWidth().height(170.dp))
@@ -282,7 +282,7 @@ fun LiveView(s: Studio, wide: Boolean) {
                         var share by remember { mutableFloatStateOf(0.44f) }
                         val px = with(LocalDensity.current) { all.toPx() }
                         Viewport(e, ready, false, Modifier.weight(1f).fillMaxWidth())
-                        Clock(e)
+                        if (e.trying != null) Trying(e) else Clock(e)
                         HorizontalDivider(color = Rs.line)
                         Tabs(e, Modifier.draggable(rememberDraggableState { d -> share = (share - d / px).coerceIn(0.2f, 0.66f) }, Orientation.Vertical))
                         val open = e.docks.firstOrNull()
@@ -563,8 +563,13 @@ private fun Viewport(e: Editor, ready: Boolean, beside: Boolean, modifier: Modif
         EngineView(s, size.width, size.height, Modifier.fillMaxSize().semantics { contentDescription = "The film being made" }.then(if (trying) Modifier else Modifier.camera(e.to)))
         if (!trying && (s.live == null || live.list("scenes").isEmpty())) Waiting(s, ready)
 
+        else if (s.phase == "loading") Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(8.dp)).background(Rs.panel.copy(alpha = 0.88f)).padding(horizontal = 14.dp, vertical = 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            SpinningCookie(Rs.pick, size = 16.dp)
+            Text(if (trying) "Loading the effect" else "Loading the scene", fontSize = 13.sp)
+        }
+
         Column(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(8.dp), Arrangement.spacedBy(6.dp)) {
-            if (trying) Trying(e) else {
+            if (!trying) {
                 if (!beside) ScenePicker(e, Modifier.widthIn(max = 220.dp))
                 Doing(s, live)
             }
@@ -614,20 +619,22 @@ private fun Trying(e: Editor) {
             if (place) api("live.insert", obj("what" to "vfx:${got.text("vfx")}")) else e.s.message = "${got.text("name")} is in this film now."
         }
     }
-    Column(Modifier.widthIn(max = 460.dp).clip(RoundedCornerShape(10.dp)).background(Rs.panel.copy(alpha = 0.92f)).border(1.dp, Rs.line, RoundedCornerShape(10.dp)).padding(10.dp), Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp), tint = Rs.effect)
-            Column(Modifier.weight(1f)) {
-                Text(v.text("name"), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val how = if (!v.has("seconds")) "Loading" else if (v.optBoolean("once")) "Once, ${secs(v.number("seconds"))}" else "Goes on"
-                Text(listOf("Preview", how, v.text("by")).filter { it.isNotEmpty() }.joinToString(" · "), color = Rs.dim, fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    // (under the picture, so that it covers nothing of the effect)
+    BoxWithConstraints(Modifier.fillMaxWidth().background(Rs.dark)) {
+        val roomy = maxWidth > 480.dp
+        Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 7.dp, bottom = 7.dp), Arrangement.spacedBy(5.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp), tint = Rs.effect)
+                Column(Modifier.weight(1f)) {
+                    Text(v.text("name"), fontSize = 13.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val how = if (!v.has("seconds")) "Loading" else if (v.optBoolean("once")) "Once, ${secs(v.number("seconds"))}" else "Goes on"
+                    Text(listOf(how, v.text("by")).filter { it.isNotEmpty() }.joinToString(" · "), color = Rs.dim, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Slab("Import", Rs.tab, enabled = v.has("seconds")) { take(false) }
+                Slab(if (roomy) "Import and place" else "Place", Rs.accent, enabled = v.has("seconds") && e.scene != null) { take(true) }
+                Tiny(Icons.Outlined.Close, "Back to the scene", Rs.dim) { e.s.work { e.back() } }
             }
-            Tiny(Icons.Outlined.Close, "Back to the scene", Rs.dim) { e.s.work { e.back() } }
-        }
-        if (lost.isNotEmpty()) Text("${lost.size} of its pictures can't be loaded" + if (!e.s.account.optBoolean("signed_in")) ". Signing in to Roblox may help." else ".", color = Rs.light, fontSize = 11.5.sp, lineHeight = 14.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Slab("Import and place", Rs.accent, enabled = v.has("seconds") && e.scene != null) { take(true) }
-            Slab("Only import", Rs.tab, enabled = v.has("seconds")) { take(false) }
+            if (lost.isNotEmpty()) Text("${lost.size} of its pictures can't be loaded" + if (!e.s.account.optBoolean("signed_in")) ". Signing in to Roblox may help." else ".", color = Rs.light, fontSize = 11.5.sp, lineHeight = 14.sp)
         }
     }
 }
