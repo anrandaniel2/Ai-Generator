@@ -134,7 +134,9 @@ pub fn spec(dom: &WeakDom, root: Ref) -> Option<Value> {
         }
         let mut p = Map::new();
         for name in *props {
-            if let Some(v) = i.properties.get(&ustr(name)).and_then(plain) {
+            // (newer files say `TextureContent`)
+            let v = i.properties.get(&ustr(name)).or_else(|| i.properties.get(&ustr(&format!("{name}Content"))));
+            if let Some(v) = v.and_then(plain) {
                 p.insert(name.to_string(), v);
             }
         }
