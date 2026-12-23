@@ -3,7 +3,7 @@
 //! marks and floor plan every other set has too.
 
 use crate::{
-    model::{Form, Map, Opening, Project, Room, Scenery, Surface},
+    model::{Form, Map, Opening, Project, Room, Surface},
     sets::{self, mat, mul, mul3, on_end, reach, yawed, Kit, Mark, Rgb, Set},
 };
 

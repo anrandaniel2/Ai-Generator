@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rbx_dom_weak::{
-    types::{CFrame, Enum, Matrix3, Ref, Variant, Vector3},
+    types::{CFrame, ContentId, Enum, Matrix3, Ref, Variant, Vector3},
     ustr, InstanceBuilder, WeakDom,
 };
 use serde_json::{json, Value};

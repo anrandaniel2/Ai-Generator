@@ -640,9 +640,6 @@ fn single() -> u32 {
 fn is_single(n: &u32) -> bool {
     *n == 1
 }
-fn is_one(v: &f32) -> bool {
-    *v == 1.0
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Prop {

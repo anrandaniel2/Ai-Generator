@@ -200,7 +200,7 @@ pub fn object(o: &Object) -> Vec<Piece> {
 }
 
 /// A piece as the part of an object it could be, about the same point.
-pub fn brick(p: &Piece) -> Brick {
+pub fn brick(p: &Piece) -> crate::model::Brick {
     let (mut s, mut m) = (p.s, p.turn);
     if p.form == Form::Cylinder {
         let lie = Matrix3::new(Vector3::new(0.0, 1.0, 0.0), Vector3::new(-1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
@@ -210,7 +210,7 @@ pub fn brick(p: &Piece) -> Brick {
     let x = (-m.y.z).clamp(-1.0, 1.0).asin();
     let (y, z) = if x.cos().abs() > 1e-3 { (m.x.z.atan2(m.z.z), m.y.x.atan2(m.y.y)) } else { ((-m.z.x).atan2(m.x.x), 0.0) };
     let tenth = |v: f32| (v.to_degrees() * 10.0).round() / 10.0 + 0.0;
-    Brick {
+    crate::model::Brick {
         name: p.name.clone(),
         shape: p.form,
         at: p.c,
