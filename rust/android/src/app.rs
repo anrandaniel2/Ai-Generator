@@ -1369,6 +1369,32 @@ mod tests {
     }
 
     #[test]
+    fn what_the_phone_ended_can_go_on() {
+        let a = app("ended");
+        a.call("project.open", &json!({ "id": "the-empty-seat" })).unwrap();
+        let chat = a.folder("the-empty-seat").unwrap().join("chat.json");
+        save(&chat, br#"[{"event":"asked","text":"A story","agent":0},{"event":"calls","tool":"check","args":{},"agent":0}]"#).unwrap();
+        std::fs::write(a.dir.join("settings.json"), r#"{"permissions":{"luau":"deny"}}"#).unwrap();
+        let b = App::new(a.dir.clone(), a.cache.clone(), Arc::new(Fake), Arc::new(Fake), None).unwrap();
+        b.call("project.open", &json!({ "id": "the-empty-seat" })).unwrap();
+        assert_eq!(b.call("state", &json!({ "from": 0 })).unwrap()["log"][2]["event"], "failed");
+        // settings from before there was a web or a phone to ask about
+        let p = b.call("settings", &json!({})).unwrap()["settings"]["permissions"].clone();
+        assert_eq!((&p["luau"], &p["web"], &p["phone"]), (&json!("deny"), &json!("allow"), &json!("ask")));
+        std::fs::remove_dir_all(&a.dir).unwrap();
+    }
+
+    #[test]
+    fn a_sound_is_heard_before_it_is_chosen() {
+        let a = app("heard");
+        let f = a.call("sounds.file", &json!({ "key": "chime" })).unwrap();
+        assert!(std::fs::read(f.as_str().unwrap()).unwrap().starts_with(b"RIFF"));
+        assert!(a.call("sounds.file", &json!({ "key": "../chime" })).is_err());
+        assert!(a.call("voices", &json!({ "keys": {} })).unwrap_err().contains("NVIDIA"));
+        std::fs::remove_dir_all(&a.dir).unwrap();
+    }
+
+    #[test]
     fn colours() {
         let mut out = [vec![0u8; 8], vec![0u8; 8], vec![0u8; 8]];
         let px = |c: [u8; 3]| [c[0], c[1], c[2], 255].repeat(4);

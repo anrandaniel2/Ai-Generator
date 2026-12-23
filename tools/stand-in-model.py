@@ -32,6 +32,13 @@ director = [
     ("They sit by the fire, and Noah hears something.", [
         scene("camp", "The camp fire", 9, [("noah", [3, 3]), ("ana", [-3, 3])], [("noah", "Did you hear that?"), ("ana", "It's only the wind.")],
               animations=[dict(character="noah", animation_id=507766951, start=.5, duration=6)]), plan(1)]),
+    ("Nothing in the library cowers the way I want, so I'll animate it myself.", [("create_animation", dict(name="Cowers from the noise", duration=2, keyframes=[
+        dict(time=0, pose=dict(waist=[0, 0, 0], head=[0, 0, 0], left_arm=[0, 6, 0], right_arm=[0, 6, 0], left_elbow=[5, 0, 0], right_elbow=[5, 0, 0])),
+        dict(time=.4, pose=dict(waist=[25, 0, 0], head=[15, 0, -20], left_arm=[95, 10, 20], right_arm=[95, 10, 20], left_elbow=[110, 0, 0], right_elbow=[110, 0, 0])),
+        dict(time=2, pose=dict(waist=[30, 0, 0], head=[10, 0, 20], left_arm=[100, 10, 20], right_arm=[100, 10, 20], left_elbow=[115, 0, 0], right_elbow=[115, 0, 0]))]))]),
+    ("", [("search_sounds", dict(query="scary night forest", kind="music")), ("web_search", dict(query="how to film a scary scene at a camp fire", count=3))]),
+    ("", [("capture_preview", dict(scene="camp"))]),
+    ("", [("shell", dict(command="id"))]),
     ("", [("build_object", dict(scene="camp", id="tent", name="Tent", at=[-9, 0, 6], parts=[
         dict(shape="wedge", at=[0, 2.5, -2], size=[7, 5, 4], color=[196, 90, 40]), dict(shape="wedge", at=[0, 2.5, 2], size=[7, 5, 4], turn=[0, 180, 0], color=[196, 90, 40])]))]),
     ("", [("delegate", dict(title="The noise", task="NOISE: write the scene in which Noah walks off with a torch.")),

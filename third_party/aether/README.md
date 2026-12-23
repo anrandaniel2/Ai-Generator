@@ -9,6 +9,10 @@ them to Aether's own data. `Support.kt` stands in for the parts that aren't here
 `rust/director/src/agent.rs` was written for this project; its helpers and plan follow the
 idea of Aether's subagents and task list, not its code.
 
+`rust/director/src/web.rs` (web search and reading pages) and the sorting of shell commands by
+risk in `rust/director/src/phone.rs` were rewritten in Rust after Aether's Kotlin, and
+`Phone.kt` and `PhoneService.kt` connect to Shizuku the way Aether does.
+
 The fonts in `android/app/src/main/res/font` came with Aether. Google Sans Flex and Noto
 Sans Mono are by Google and licensed under the SIL Open Font License 1.1.
 

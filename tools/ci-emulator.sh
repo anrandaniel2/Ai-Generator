@@ -26,6 +26,8 @@ alive() { adb shell pidof $app >/dev/null && echo "alive after $1" || { echo "CR
 
 adb logcat -c
 adb install -r "$1" || exit 1
+adb shell pm grant $app android.permission.POST_NOTIFICATIONS
+adb shell input keyevent 3; sleep 2; adb shell input swipe 500 1700 500 500 300; sleep 3; shot launcher; adb shell input keyevent 3
 adb shell am start -W -n $app/.MainActivity
 sleep 12; shot start; alive start
 gone "Downloading Roblox" 200; sleep 5; shot home; alive setup
@@ -41,13 +43,21 @@ tap "Film" 5; shot film; alive film
 tap "Play the film" 5; gone "Building the set" 60; sleep 10; shot playing
 sleep 15; shot playing2; alive playing
 tap "Pause" 2
-tap "2. The empty seat" 8; shot scene2; tap "static, door" 2; shot shot-sheet; adb shell input keyevent 4; sleep 2
+tap "2. The empty seat" 8; shot scene2; tap "crowd laugh" 3 && { shot sound-sheet; tap "Change" 4; shot sound-search; adb shell input keyevent 4; sleep 2; }; tap "static, door" 2; shot shot-sheet; adb shell input keyevent 4; sleep 2
 tap "More" 2; shot more; tap "Cast" 3; shot cast; tap "Leo" 12; gone "Dressing" 30; sleep 8; shot character; alive character; adb shell input keyevent 4; sleep 2
 tap "More" 2; tap "Animations" 3; shot animations; tap "dancing" 2; tap "Air Dance" 15; gone "Loading the animation" 30; sleep 6; shot preview; alive preview; adb shell input keyevent 4; sleep 2
 adb shell input keyevent 4; sleep 2
 tap "Open the sidebar" 2; tap "Settings" 3; shot settings
-for part in "Model and provider" Helpers Permissions "Roblox account" Appearance; do tap "$part" 3; shot "settings-${part// /-}"; adb shell input keyevent 4; sleep 2; done
+for part in "Model and provider" Helpers Permissions "Web search" "This phone" "Roblox account" "In the background" Appearance; do [ "$part" = "In the background" ] && { adb shell input swipe 500 1600 500 600 400; sleep 1; }; tap "$part" 3; shot "settings-${part// /-}"; adb shell input keyevent 4; sleep 2; done
 alive settings
+# Shizuku itself, started as a computer would, and allowed by hand.
+curl -sSLo shizuku.apk https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk && adb install -r shizuku.apk && {
+  adb shell am start -W -n moe.shizuku.privileged.api/moe.shizuku.manager.MainActivity >/dev/null; sleep 5
+  lib=$(adb shell pm path moe.shizuku.privileged.api | sed 's/package://; s,/base.apk,,' | tr -d '\r')/lib/x86_64/libshizuku.so
+  adb shell "$lib" | tail -3; sleep 3
+  adb shell am start -W -n $app/.MainActivity; sleep 4; tap "This phone" 3; shot shizuku; tap "Allow in Shizuku" 3; shot shizuku-asks; tap "Allow all the time" 4; shot shizuku-connected; alive shizuku
+  adb shell input keyevent 4; sleep 2
+}
 
 # The same on a tablet.
 adb shell wm size 2560x1600; adb shell wm density 280; sleep 8; shot tablet-settings; alive tablet
@@ -95,13 +105,20 @@ direct() {
 direct black FOREST
 for i in 1 2 3; do shot directing; sleep 4; done
 tap "Rustudio" 1; for i in 1 2 3 4 5; do shot directing-live; sleep 4; done
-tap "Story" 1; for i in 1 2 3 4 5 6; do shot directing-helpers; [ -n "$(where "Allow")" ] && break; done; shot approval
-tap "Allow" 2; for i in 1 2 3 4; do shot directing-end; sleep 6; done; alive directing
+tap "Story" 1; shot directing-story
+# It goes on without its window, and asks in a notification.
+adb shell input keyevent 3; sleep 4; adb shell cmd statusbar expand-notifications; sleep 3; shot background
+adb shell dumpsys activity services $app | grep -E "ServiceRecord|isForeground|types="
+for i in $(seq 60); do [ -n "$(where "The director asks")" ] && break; sleep 3; done; shot background-asks
+[ -n "$(where "Allow")" ] || tap "The director asks" 1; tap "Allow" 4; shot background-answered
+for i in $(seq 30); do [ -n "$(where "is ready to watch")" ] && break; sleep 3; done; shot background-done
+adb shell cmd statusbar collapse; adb shell am start -W -n $app/.MainActivity; sleep 5
+for i in 1 2; do shot directing-end; sleep 5; done; alive directing
 tap "one" 4; shot models; adb shell input keyevent 4; sleep 2
 
 adb shell wm size 2560x1600; adb shell wm density 280; sleep 6
 direct light OCEAN
-tap "Rustudio" 1; for i in $(seq 9); do shot tablet-directing; sleep 5; done; shot tablet-approval
+tap "Rustudio" 1; for i in $(seq 45); do [ $((i % 5)) = 1 ] && shot tablet-directing; [ -n "$(where "Allow")" ] && break; sleep 3; done; shot tablet-approval
 tap "Allow" 3; for i in 1 2 3; do shot tablet-end; sleep 7; done; alive tablet-directing
 tap "Film" 12; shot tablet-upright; alive upright
 adb shell wm size reset; adb shell wm density reset; sleep 5

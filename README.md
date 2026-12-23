@@ -14,6 +14,7 @@ Nothing is generated as video. The film is a Roblox place that runs, so it can a
 | `rust/stage` | Runs a film in Rustudio, for preview and export. Also the `reel` command line tool. |
 | `third_party/rustudio` | [Rustudio](https://github.com/rustudio-org/rustudio), unmodified, as a submodule. It provides place files, avatars, R6 and R15 rigs, Luau, animation playback, lighting, particles, sound, sign-in and rendering. |
 | `library/library.json` | 530 real Roblox animations with their IDs, creators, lengths and rigs. Details only; the keyframes come from Roblox when a film plays. |
+| `library/sounds.tsv` | @COUNT@ songs, ambient recordings and sound effects in the public domain: where each is, its length, loudness and what it is about. A film downloads the ones it uses. Collected by `tools/harvest-sounds.py`. |
 | `library/demo.json` | *The Empty Seat*, the five-scene demo. It is in the app at the first start. |
 
 ## Animations
@@ -26,7 +27,15 @@ The library was collected by `rust/director/examples/harvest.rs` using signed-ou
 
 ## The director
 
-The model gets the story and a set of tools: search animations, look at sets, cast and dress characters, stage moves, put animations, lines, shots, sounds and effects on the timeline, look at rendered frames, and run Luau in the film. Each call is checked. An animation has to exist and fit the character's rig, two full-body animations can't overlap on one character, a walk has to end within its scene, and a character has to be in the scene. Mistakes go back to the model as text to correct.
+The model gets the story and a set of tools: search animations, look at sets, cast and dress characters, stage moves, put animations, lines, shots, sounds and effects on the timeline, look at rendered frames, and run Luau in the film. Its instructions (`BRIEF` and `CRAFT` in `agent.rs`) say when to use which, and only name tools it really has.
+
+- **Seeing**: `capture_preview` answers with a storyboard, one frame for each shot of a scene, or with any moments asked for. `preview_animation` shows an animation in six steps.
+- **Animating**: `create_animation` makes a new animation out of keyframes with joint angles, for what the library doesn't have. It becomes a Roblox `KeyframeSequence`, is kept in the library under *Custom*, and is saved with the place.
+- **Voices**: with an NVIDIA API key, lines are spoken by [Magpie TTS](https://build.nvidia.com/nvidia/magpie-tts-multilingual). The director casts a voice for each character and a tone for each line; both can be heard and changed under *Cast* and on the timeline.
+- **Sounds**: `search_sounds` looks through the catalogue by mood, instrument or what makes the sound.
+- **The web**: `web_search` and `web_fetch`. Without a key it asks free search engines; Brave, Tavily, Serper and Exa can be used with one.
+- **The phone**: `shell` runs a command through [Shizuku](https://shizuku.rikka.app), if it is installed and allowed. Commands that only read run by themselves, others ask, and those that delete or change things for good ask every time.
+Each call is checked. An animation has to exist and fit the character's rig, two full-body animations can't overlap on one character, a walk has to end within its scene, and a character has to be in the scene. Mistakes go back to the model as text to correct.
 
 The model also chooses the picture: aspect ratio, resolution and frame rate (`set_format`), which can be overruled in the Film tab.
 
@@ -34,7 +43,9 @@ For work that splits up, it can hand parts to helpers (`delegate`). They run sid
 
 NVIDIA NIM and OpenRouter are built in, and any service with an OpenAI-style address can be added.
 
-Each group of tools can be allowed, asked about, or refused in the settings. Running Luau asks by default.
+Each group of tools can be allowed, asked about, or refused in the settings. Running Luau and commands on the phone ask by default.
+
+Directing, exporting and signing in go on when the app is left or the screen is off. A notification shows how far it is, asks the director's questions, and can stop it.
 
 The same tools are available over MCP:
 
@@ -48,7 +59,7 @@ The open film runs in Rustudio's engine while the director works, and each chang
 
 ## Signing in
 
-*Sign in with the Roblox app* asks Roblox for a Quick Log In code and opens the Roblox app at the page that confirms it. The link used (`roblox://navigation/crossdevice`) isn't documented by Roblox, so the code is also shown, to be typed under More, Settings, Quick Log In.
+*Sign in with the Roblox app* asks Roblox for a Quick Log In code and opens the Roblox app at the page that confirms it. The link used (`roblox://navigation/crossdevice`) isn't documented by Roblox, so the code is also shown, to be typed under More, Settings, Quick Log In. The app keeps the code it is waiting for in a file until it is confirmed or runs out, so a sign-in survives the app being closed meanwhile.
 
 ## Building
 
@@ -73,6 +84,10 @@ The app's look, and the components in `android/app/src/main/java/io/github/anran
 
 If you pass the app on, pass on its source too, including the submodule at the commit used.
 
-Roblox's animations, avatar items, music and default content belong to Roblox and their creators. None are in this repository; they are downloaded from Roblox at run time. Sound effects are synthesised by `rust/director/src/sfx.rs`.
+Roblox's animations, avatar items, music and default content belong to Roblox and their creators. None are in this repository; they are downloaded from Roblox at run time. Fourteen sound effects are synthesised by `rust/director/src/sfx.rs`.
+
+The songs and sounds of `library/sounds.tsv` were given to the public domain (CC0 1.0) by their authors, whose names are in the file. Most are from [OpenGameArt](https://opengameart.org), through the copies at [zuujis-cc0](https://github.com/zuujis-cc0) and [open-game-sfx-index](https://github.com/Mcamento8/open-game-sfx-index), and from [FreePD](https://github.com/0lhi/FreePD). None are in this repository.
+
+Web search, the sorting of commands by risk, and the connection to Shizuku follow Aether's. Shizuku's API is under the Apache License 2.0 (© RikkaApps).
 
 Roblox Creator isn't made or endorsed by Roblox or NVIDIA.
