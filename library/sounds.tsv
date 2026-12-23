@@ -158,12 +158,12 @@ underwater-or-space-engine-rumble-underwater-or	ambience	84.59	-0.3	511853	6	und
 upside-down-grin-freaky-ambient	ambience	139.20	4.2	1618070	1	upside-down-grin-freaky-ambient/upside down grin2.ogg	Upside Down Grin (freaky Ambient)	HaelDB	
 01-legit-audio-the-shop-collection-convenience-s	effect	11.44	-1.9	2926048	0	the-shop/legit_audio_-_the_shop_free_sfx_mp3/01 - LEGIT Audio - TheShopCollection_convenience_store_drinks_fridge_drone.mp3	01 LEGIT Audio The Shop Collection convenience store drinks fridge drone	LEGIT Audio	
 02-legit-audio-the-shop-collection-convenience-s	effect	13.54	0.7	2976256	0	the-shop/legit_audio_-_the_shop_free_sfx_mp3/02 - LEGIT Audio - TheShopCollection_convenience_store_drinks_fridge_drone_2.mp3	02 LEGIT Audio The Shop Collection convenience store drinks fridge drone 2	LEGIT Audio	
-1	effect	0.96	-4.4	15705	7	audio/voiceover-pack-fighter/1.ogg	1	Kenney	voiceover pack fighter grunt voice
-1-2	effect	0.49	-0.1	7348	7	audio/voiceover-pack/Female/1.ogg	1	Kenney	voiceover pack female male voice
-1-3	effect	0.65	-5.1	7331	7	audio/voiceover-pack/Male/1.ogg	1	Kenney	voiceover pack female male voice
-10	effect	1.03	-4.2	14689	7	audio/voiceover-pack-fighter/10.ogg	10	Kenney	voiceover pack fighter grunt voice
-10-2	effect	0.57	1.0	8165	7	audio/voiceover-pack/Female/10.ogg	10	Kenney	voiceover pack female male voice
-10-3	effect	0.67	-3.6	7849	7	audio/voiceover-pack/Male/10.ogg	10	Kenney	voiceover pack female male voice
+1	effect	0.96	-4.4	15705	7	audio/voiceover-pack-fighter/1.ogg	Voiceover pack fighter: 1	Kenney	voiceover pack fighter grunt voice
+1-2	effect	0.49	-0.1	7348	7	audio/voiceover-pack/Female/1.ogg	Voiceover pack female: 1	Kenney	voiceover pack female male voice
+1-3	effect	0.65	-5.1	7331	7	audio/voiceover-pack/Male/1.ogg	Voiceover pack male: 1	Kenney	voiceover pack female male voice
+10	effect	1.03	-4.2	14689	7	audio/voiceover-pack-fighter/10.ogg	Voiceover pack fighter: 10	Kenney	voiceover pack fighter grunt voice
+10-2	effect	0.57	1.0	8165	7	audio/voiceover-pack/Female/10.ogg	Voiceover pack female: 10	Kenney	voiceover pack female male voice
+10-3	effect	0.67	-3.6	7849	7	audio/voiceover-pack/Male/10.ogg	Voiceover pack male: 10	Kenney	voiceover pack female male voice
 10-8bit-coin-sounds-coin1	effect	0.36	2.3	31392	4	10-8bit-coin-sounds/coin_sounds/coin1.wav	10 8bit coin sounds: coin1	Luke.RUSTLTD	
 10-8bit-coin-sounds-coin10	effect	0.33	2.0	29276	4	10-8bit-coin-sounds/coin_sounds/coin10.wav	10 8bit coin sounds: coin10	Luke.RUSTLTD	
 10-8bit-coin-sounds-coin2	effect	0.42	1.4	37480	4	10-8bit-coin-sounds/coin_sounds/coin2.wav	10 8bit coin sounds: coin2	Luke.RUSTLTD	
@@ -486,9 +486,9 @@ upside-down-grin-freaky-ambient	ambience	139.20	4.2	1618070	1	upside-down-grin-f
 1up-7-sound-effects-pack-2	effect	0.80	6.2	15559	2	sound-effects-pack-2/Sound effects Pack 2/Sound effects Pack 2/1up/OGG/1up 7 - Sound effects Pack 2.ogg	1up 7 Sound effects Pack 2	phoenix1291	
 1up-8-sound-effects-pack-2	effect	1.19	6.6	20474	2	sound-effects-pack-2/Sound effects Pack 2/Sound effects Pack 2/1up/OGG/1up 8 - Sound effects Pack 2.ogg	1up 8 Sound effects Pack 2	phoenix1291	
 1up-9-sound-effects-pack-2	effect	0.88	5.2	13470	2	sound-effects-pack-2/Sound effects Pack 2/Sound effects Pack 2/1up/OGG/1up 9 - Sound effects Pack 2.ogg	1up 9 Sound effects Pack 2	phoenix1291	
-2	effect	0.92	-3.9	13736	7	audio/voiceover-pack-fighter/2.ogg	2	Kenney	voiceover pack fighter grunt voice
-2-2	effect	0.58	-0.7	8194	7	audio/voiceover-pack/Female/2.ogg	2	Kenney	voiceover pack female male voice
-2-3	effect	0.63	-2.5	7352	7	audio/voiceover-pack/Male/2.ogg	2	Kenney	voiceover pack female male voice
+2	effect	0.92	-3.9	13736	7	audio/voiceover-pack-fighter/2.ogg	Voiceover pack fighter: 2	Kenney	voiceover pack fighter grunt voice
+2-2	effect	0.58	-0.7	8194	7	audio/voiceover-pack/Female/2.ogg	Voiceover pack female: 2	Kenney	voiceover pack female male voice
+2-3	effect	0.63	-2.5	7352	7	audio/voiceover-pack/Male/2.ogg	Voiceover pack male: 2	Kenney	voiceover pack female male voice
 2-dice-roll-29-throws-dice-1	effect	1.09	11.5	96382	4	2-dice-roll-29-throws/Dice sound/dice-1.wav	2 dice roll (29 throws): dice 1	RPG	
 2-dice-roll-29-throws-dice-10	effect	1.60	10.8	141178	4	2-dice-roll-29-throws/Dice sound/dice-10.wav	2 dice roll (29 throws): dice 10	RPG	
 2-dice-roll-29-throws-dice-11	effect	1.57	10.2	138290	4	2-dice-roll-29-throws/Dice sound/dice-11.wav	2 dice roll (29 throws): dice 11	RPG	
@@ -716,9 +716,9 @@ upside-down-grin-freaky-ambient	ambience	139.20	4.2	1618070	1	upside-down-grin-f
 27-metal-audio-samples-sfx-wobble-08-44k-32bit-s	effect	1.07	0.9	380608	0	27-metal-audio-samples-sfx/27-Metal-Audio-Samples-blacklodgegames.com_/27-Metal-Audio-Samples-blacklodgegames.com/wobble_08_44k_32bit_stereo.wav	27 Metal Audio Samples (SFX): wobble 08 44k 32bit stereo	blacklodgegames	
 27-metal-audio-samples-sfx-wobble-09-44k-32bit-s	effect	0.67	3.4	241496	0	27-metal-audio-samples-sfx/27-Metal-Audio-Samples-blacklodgegames.com_/27-Metal-Audio-Samples-blacklodgegames.com/wobble_09_44k_32bit_stereo.wav	27 Metal Audio Samples (SFX): wobble 09 44k 32bit stereo	blacklodgegames	
 27-metal-audio-samples-sfx-wobble-10-44k-32bit-s	effect	0.52	-0.9	188736	0	27-metal-audio-samples-sfx/27-Metal-Audio-Samples-blacklodgegames.com_/27-Metal-Audio-Samples-blacklodgegames.com/wobble_10_44k_32bit_stereo.wav	27 Metal Audio Samples (SFX): wobble 10 44k 32bit stereo	blacklodgegames	
-3	effect	1.00	-2.9	16480	7	audio/voiceover-pack-fighter/3.ogg	3	Kenney	voiceover pack fighter grunt voice
-3-2	effect	0.58	-3.2	8263	7	audio/voiceover-pack/Female/3.ogg	3	Kenney	voiceover pack female male voice
-3-3	effect	0.77	-3.6	8228	7	audio/voiceover-pack/Male/3.ogg	3	Kenney	voiceover pack female male voice
+3	effect	1.00	-2.9	16480	7	audio/voiceover-pack-fighter/3.ogg	Voiceover pack fighter: 3	Kenney	voiceover pack fighter grunt voice
+3-2	effect	0.58	-3.2	8263	7	audio/voiceover-pack/Female/3.ogg	Voiceover pack female: 3	Kenney	voiceover pack female male voice
+3-3	effect	0.77	-3.6	8228	7	audio/voiceover-pack/Male/3.ogg	Voiceover pack male: 3	Kenney	voiceover pack female male voice
 3-dark-magic-spells-fout-01	effect	2.84	-4.4	316871	1	3-dark-magic-spells/dark_magic/dark_magic/fout-01.flac	3 dark magic spells: fout 01	qubodup	
 3-dark-magic-spells-fout-02	effect	1.22	-2.7	121915	1	3-dark-magic-spells/dark_magic/dark_magic/fout-02.flac	3 dark magic spells: fout 02	qubodup	
 3-dark-magic-spells-fout-03	effect	3.92	-2.1	381356	1	3-dark-magic-spells/dark_magic/dark_magic/fout-03.flac	3 dark magic spells: fout 03	qubodup	
@@ -863,10 +863,10 @@ upside-down-grin-freaky-ambient	ambience	139.20	4.2	1618070	1	upside-down-grin-f
 37-hits-punches-hit35-mp3	effect	0.97	-6.4	45165	1	37-hitspunches/independent_nu_ljudbank-hits_and_punches/hits/hit35.mp3.flac	37 hits/punches: hit35 mp3	qubodup	
 37-hits-punches-hit36-mp3	effect	0.86	-4.9	43940	1	37-hitspunches/independent_nu_ljudbank-hits_and_punches/hits/hit36.mp3.flac	37 hits/punches: hit36 mp3	qubodup	
 37-hits-punches-hit37-mp3	effect	0.76	-9.0	37830	1	37-hitspunches/independent_nu_ljudbank-hits_and_punches/hits/hit37.mp3.flac	37 hits/punches: hit37 mp3	qubodup	
-4	effect	9.91	11.3	120058	1	4-space-portal-sounds/tts/4.mp3	4	Écrivain	
-4-2	effect	1.07	-3.0	16416	7	audio/voiceover-pack-fighter/4.ogg	4	Kenney	voiceover pack fighter grunt voice
-4-3	effect	0.71	-3.8	9082	7	audio/voiceover-pack/Female/4.ogg	4	Kenney	voiceover pack female male voice
-4-4	effect	0.75	-4.2	8122	7	audio/voiceover-pack/Male/4.ogg	4	Kenney	voiceover pack female male voice
+4	effect	9.91	11.3	120058	1	4-space-portal-sounds/tts/4.mp3	4 space portal sounds: 4	Écrivain	
+4-2	effect	1.07	-3.0	16416	7	audio/voiceover-pack-fighter/4.ogg	Voiceover pack fighter: 4	Kenney	voiceover pack fighter grunt voice
+4-3	effect	0.71	-3.8	9082	7	audio/voiceover-pack/Female/4.ogg	Voiceover pack female: 4	Kenney	voiceover pack female male voice
+4-4	effect	0.75	-4.2	8122	7	audio/voiceover-pack/Male/4.ogg	Voiceover pack male: 4	Kenney	voiceover pack female male voice
 4-door-closes-door-1	effect	0.79	5.5	13657	0	4-door-closes/door_close_-_starninjas/door.1.ogg	4 Door Closes: door 1	StarNinjas	
 4-door-closes-door-2	effect	0.75	6.4	13395	0	4-door-closes/door_close_-_starninjas/door.2.ogg	4 Door Closes: door 2	StarNinjas	
 4-door-closes-door-3	effect	0.80	5.5	13919	0	4-door-closes/door_close_-_starninjas/door.3.ogg	4 Door Closes: door 3	StarNinjas	
@@ -1042,9 +1042,9 @@ upside-down-grin-freaky-ambient	ambience	139.20	4.2	1618070	1	upside-down-grin-f
 42-snow-and-gravel-footsteps-corsica-s-walking-o-38	effect	0.51	11.8	83537	1	42-snow-and-gravel-footsteps/corsica_s-walking_in_snow/Corsica_S-Walking_in_Snow/Corsica_S-Walking_on_snow_covered_gravel_and_ice_20.flac	42 Snow and Gravel Footsteps: Corsica S Walking on snow covered gravel and ice 20	qubodup	
 42-snow-and-gravel-footsteps-corsica-s-walking-o-39	effect	0.67	9.1	107015	1	42-snow-and-gravel-footsteps/corsica_s-walking_in_snow/Corsica_S-Walking_in_Snow/Corsica_S-Walking_on_snow_covered_gravel_and_ice_21.flac	42 Snow and Gravel Footsteps: Corsica S Walking on snow covered gravel and ice 21	qubodup	
 42-snow-and-gravel-footsteps-corsica-s-walking-o-40	effect	0.66	13.6	102429	1	42-snow-and-gravel-footsteps/corsica_s-walking_in_snow/Corsica_S-Walking_in_Snow/Corsica_S-Walking_on_snow_covered_gravel_and_ice_22.flac	42 Snow and Gravel Footsteps: Corsica S Walking on snow covered gravel and ice 22	qubodup	
-5	effect	1.12	-2.6	15379	7	audio/voiceover-pack-fighter/5.ogg	5	Kenney	voiceover pack fighter grunt voice
-5-2	effect	0.61	-2.1	8178	7	audio/voiceover-pack/Female/5.ogg	5	Kenney	voiceover pack female male voice
-5-3	effect	0.76	-3.8	8242	7	audio/voiceover-pack/Male/5.ogg	5	Kenney	voiceover pack female male voice
+5	effect	1.12	-2.6	15379	7	audio/voiceover-pack-fighter/5.ogg	Voiceover pack fighter: 5	Kenney	voiceover pack fighter grunt voice
+5-2	effect	0.61	-2.1	8178	7	audio/voiceover-pack/Female/5.ogg	Voiceover pack female: 5	Kenney	voiceover pack female male voice
+5-3	effect	0.76	-3.8	8242	7	audio/voiceover-pack/Male/5.ogg	Voiceover pack male: 5	Kenney	voiceover pack female male voice
 5-blip-ui-sound-effects-blip-ui1	effect	0.25	-7.5	22092	8	5-blip-ui-sound-effects/blipuisfx/blipUI1.wav	5 Blip UI sound effects!: blip UI1	FunnyDude	
 5-blip-ui-sound-effects-blip-ui2	effect	0.25	-7.5	22092	8	5-blip-ui-sound-effects/blipuisfx/blipUI2.wav	5 Blip UI sound effects!: blip UI2	FunnyDude	
 5-blip-ui-sound-effects-blip-ui3	effect	0.25	-7.7	22092	8	5-blip-ui-sound-effects/blipuisfx/blipUI3.wav	5 Blip UI sound effects!: blip UI3	FunnyDude	
@@ -1305,9 +1305,9 @@ upside-down-grin-freaky-ambient	ambience	139.20	4.2	1618070	1	upside-down-grin-f
 58-random-sound-effects-pop-01	effect	0.30	10.8	53536	2	58-random-sound-effects/Sound Effects/Pop_01.wav	58 Random Sound Effects: Pop 01	TokyoGeisha	
 58-random-sound-effects-pop-02	effect	0.11	11.8	19908	2	58-random-sound-effects/Sound Effects/Pop_02.wav	58 Random Sound Effects: Pop 02	TokyoGeisha	
 58-random-sound-effects-rip-01	effect	0.31	11.4	55108	2	58-random-sound-effects/Sound Effects/Rip_01.wav	58 Random Sound Effects: Rip 01	TokyoGeisha	
-6	effect	1.09	2.4	15939	7	audio/voiceover-pack-fighter/6.ogg	6	Kenney	voiceover pack fighter grunt voice
-6-2	effect	0.70	3.2	9054	7	audio/voiceover-pack/Female/6.ogg	6	Kenney	voiceover pack female male voice
-6-3	effect	0.77	-0.3	8716	7	audio/voiceover-pack/Male/6.ogg	6	Kenney	voiceover pack female male voice
+6	effect	1.09	2.4	15939	7	audio/voiceover-pack-fighter/6.ogg	Voiceover pack fighter: 6	Kenney	voiceover pack fighter grunt voice
+6-2	effect	0.70	3.2	9054	7	audio/voiceover-pack/Female/6.ogg	Voiceover pack female: 6	Kenney	voiceover pack female male voice
+6-3	effect	0.77	-0.3	8716	7	audio/voiceover-pack/Male/6.ogg	Voiceover pack male: 6	Kenney	voiceover pack female male voice
 6-short-water-splashes-water-splash-01	effect	1.12	14.8	107752	1	6-short-water-splashes/ezwa-water_splash/ezwa-water_splash/water_splash-01.flac	6 Short water splashes: water splash 01	qubodup	
 6-short-water-splashes-water-splash-02	effect	0.42	12.0	45377	1	6-short-water-splashes/ezwa-water_splash/ezwa-water_splash/water_splash-02.flac	6 Short water splashes: water splash 02	qubodup	
 6-short-water-splashes-water-splash-03	effect	0.72	24.0	63339	1	6-short-water-splashes/ezwa-water_splash/ezwa-water_splash/water_splash-03.flac	6 Short water splashes: water splash 03	qubodup	
@@ -1400,9 +1400,9 @@ upside-down-grin-freaky-ambient	ambience	139.20	4.2	1618070	1	upside-down-grin-f
 68-workshop-sounds-workshop-metal-hammering-5	effect	2.35	18.1	830094	4	68-workshop-sounds/workshop/workshop/workshop - metal hammering 5.wav	68 Workshop Sounds: workshop metal hammering 5	bart	
 68-workshop-sounds-workshop-metal-hammering-6	effect	4.60	20.3	1623974	4	68-workshop-sounds/workshop/workshop/workshop - metal hammering 6.wav	68 Workshop Sounds: workshop metal hammering 6	bart	
 68-workshop-sounds-workshop-metal-hammering-7	effect	3.74	19.2	1320662	4	68-workshop-sounds/workshop/workshop/workshop - metal hammering 7.wav	68 Workshop Sounds: workshop metal hammering 7	bart	
-7	effect	1.17	-3.3	16488	7	audio/voiceover-pack-fighter/7.ogg	7	Kenney	voiceover pack fighter grunt voice
-7-2	effect	0.67	1.1	8737	7	audio/voiceover-pack/Female/7.ogg	7	Kenney	voiceover pack female male voice
-7-3	effect	0.85	-0.0	8860	7	audio/voiceover-pack/Male/7.ogg	7	Kenney	voiceover pack female male voice
+7	effect	1.17	-3.3	16488	7	audio/voiceover-pack-fighter/7.ogg	Voiceover pack fighter: 7	Kenney	voiceover pack fighter grunt voice
+7-2	effect	0.67	1.1	8737	7	audio/voiceover-pack/Female/7.ogg	Voiceover pack female: 7	Kenney	voiceover pack female male voice
+7-3	effect	0.85	-0.0	8860	7	audio/voiceover-pack/Male/7.ogg	Voiceover pack male: 7	Kenney	voiceover pack female male voice
 7-assorted-sound-effects-menu-level-up-ability-l	effect	3.34	1.6	70969	2	7-assorted-sound-effects-menu-level-up/UISoundEffects/Ability Learn.mp3	7 Assorted Sound Effects (Menu, Level Up): Ability Learn	Joth	
 7-assorted-sound-effects-menu-level-up-item-pick	effect	0.68	18.8	17680	2	7-assorted-sound-effects-menu-level-up/UISoundEffects/Item Pickup.mp3	7 Assorted Sound Effects (Menu, Level Up): Item Pickup	Joth	
 7-assorted-sound-effects-menu-level-up-menu-conf	effect	0.68	14.1	17680	2	7-assorted-sound-effects-menu-level-up/UISoundEffects/Menu Confirm.mp3	7 Assorted Sound Effects (Menu, Level Up): Menu Confirm	Joth	
@@ -1472,10 +1472,10 @@ upside-down-grin-freaky-ambient	ambience	139.20	4.2	1618070	1	upside-down-grin-f
 75-cc0-breaking-falling-hit-sfx-bfh1-metal-falli-3	effect	0.42	8.6	13766	2	75-cc0-breaking-falling-hit-sfx/sfx_breaking_and_falling/bfh1_metal_falling_03.ogg	75 CC0 breaking / falling / hit sfx: bfh1 metal falling 03	rubberduck	
 75-cc0-breaking-falling-hit-sfx-bfh1-metal-falli-4	effect	0.43	5.0	14609	2	75-cc0-breaking-falling-hit-sfx/sfx_breaking_and_falling/bfh1_metal_falling_04.ogg	75 CC0 breaking / falling / hit sfx: bfh1 metal falling 04	rubberduck	
 75-cc0-breaking-falling-hit-sfx-bfh1-metal-falli-5	effect	0.40	13.0	17013	2	75-cc0-breaking-falling-hit-sfx/sfx_breaking_and_falling/bfh1_metal_falling_05.ogg	75 CC0 breaking / falling / hit sfx: bfh1 metal falling 05	rubberduck	
-8	effect	4.33	10.6	382244	2	8bit-sfx/8.wav	8	celestialghost8	
-8-2	effect	0.77	0.1	13153	7	audio/voiceover-pack-fighter/8.ogg	8	Kenney	voiceover pack fighter grunt voice
-8-3	effect	0.47	-2.7	7655	7	audio/voiceover-pack/Female/8.ogg	8	Kenney	voiceover pack female male voice
-8-4	effect	0.56	-2.5	7240	7	audio/voiceover-pack/Male/8.ogg	8	Kenney	voiceover pack female male voice
+8	effect	4.33	10.6	382244	2	8bit-sfx/8.wav	8bit sfx: 8	celestialghost8	
+8-2	effect	0.77	0.1	13153	7	audio/voiceover-pack-fighter/8.ogg	Voiceover pack fighter: 8	Kenney	voiceover pack fighter grunt voice
+8-3	effect	0.47	-2.7	7655	7	audio/voiceover-pack/Female/8.ogg	Voiceover pack female: 8	Kenney	voiceover pack female male voice
+8-4	effect	0.56	-2.5	7240	7	audio/voiceover-pack/Male/8.ogg	Voiceover pack male: 8	Kenney	voiceover pack female male voice
 8-bit-jump-1-sfx-jump-01	effect	0.42	-1.5	36656	4	8-bit-jump-1/8_BIT_[50_SFX]_Jump_Free_Sound_Effects_N1_BY_jalastram/8_BIT_[50_SFX]_Jump_Free_Sound_Effects_N1_BY_jalastram/SFX_Jump_01.wav	8-BIT Jump #1: SFX Jump 01	jalastram	
 8-bit-jump-1-sfx-jump-02	effect	0.38	-5.0	33808	4	8-bit-jump-1/8_BIT_[50_SFX]_Jump_Free_Sound_Effects_N1_BY_jalastram/8_BIT_[50_SFX]_Jump_Free_Sound_Effects_N1_BY_jalastram/SFX_Jump_02.wav	8-BIT Jump #1: SFX Jump 02	jalastram	
 8-bit-jump-1-sfx-jump-03	effect	0.35	-2.4	31072	4	8-bit-jump-1/8_BIT_[50_SFX]_Jump_Free_Sound_Effects_N1_BY_jalastram/8_BIT_[50_SFX]_Jump_Free_Sound_Effects_N1_BY_jalastram/SFX_Jump_03.wav	8-BIT Jump #1: SFX Jump 03	jalastram	
@@ -1851,9 +1851,9 @@ upside-down-grin-freaky-ambient	ambience	139.20	4.2	1618070	1	upside-down-grin-f
 8bit-sound-effects-and-stuff-explosion1	effect	6.01	1.0	100227	2	8bit-sound-effects-and-stuff/Archive_14/explosion1.mp3	8bit sound effects and stuff: explosion1	TAD	
 8bit-sound-effects-and-stuff-explosion2	effect	3.03	-2.8	52580	2	8bit-sound-effects-and-stuff/Archive_14/explosion2.mp3	8bit sound effects and stuff: explosion2	TAD	
 8bit-sound-effects-and-stuff-stage-clear	effect	10.48	1.0	171698	2	8bit-sound-effects-and-stuff/Archive_14/stage_clear.mp3	8bit sound effects and stuff: stage clear	TAD	
-9	effect	1.03	-5.2	17705	7	audio/voiceover-pack-fighter/9.ogg	9	Kenney	voiceover pack fighter grunt voice
-9-2	effect	0.62	-4.0	8645	7	audio/voiceover-pack/Female/9.ogg	9	Kenney	voiceover pack female male voice
-9-3	effect	0.64	-5.2	7407	7	audio/voiceover-pack/Male/9.ogg	9	Kenney	voiceover pack female male voice
+9	effect	1.03	-5.2	17705	7	audio/voiceover-pack-fighter/9.ogg	Voiceover pack fighter: 9	Kenney	voiceover pack fighter grunt voice
+9-2	effect	0.62	-4.0	8645	7	audio/voiceover-pack/Female/9.ogg	Voiceover pack female: 9	Kenney	voiceover pack female male voice
+9-3	effect	0.64	-5.2	7407	7	audio/voiceover-pack/Male/9.ogg	Voiceover pack male: 9	Kenney	voiceover pack female male voice
 9-wet-snow-steps-snow-step-wet-01	effect	0.44	20.6	137308	1	9-wet-snow-steps/qubodup-wet_snow_steps/qubodup-wet_snow_steps/snow_step_wet-01.flac	9 wet snow steps: snow step wet 01	qubodup	
 9-wet-snow-steps-snow-step-wet-02	effect	0.32	24.0	100880	1	9-wet-snow-steps/qubodup-wet_snow_steps/qubodup-wet_snow_steps/snow_step_wet-02.flac	9 wet snow steps: snow step wet 02	qubodup	
 9-wet-snow-steps-snow-step-wet-03	effect	0.44	24.0	139205	1	9-wet-snow-steps/qubodup-wet_snow_steps/qubodup-wet_snow_steps/snow_step_wet-03.flac	9 wet snow steps: snow step wet 03	qubodup	
@@ -6715,7 +6715,7 @@ zx-spectrum-beeper-sound-effects-37-score	effect	0.32	-2.2	27940	2	zx-spectrum-b
 zx-spectrum-beeper-sound-effects-38-clang	effect	1.03	-3.0	91300	2	zx-spectrum-beeper-sound-effects/beepfx_samples/38_clang.wav	ZX Spectrum beeper sound effects: 38 clang	shiru8bit	
 zx-spectrum-beeper-sound-effects-39-water-tap	effect	0.21	1.1	18348	2	zx-spectrum-beeper-sound-effects/beepfx_samples/39_water_tap.wav	ZX Spectrum beeper sound effects: 39 water tap	shiru8bit	
 00-on-a-prayer-title	music	29.66	-3.3	712367	11	00-on-a-prayer-title/00_on_a_prayer_title_0.mp3	00 On a Prayer Title	Eltonthomasmba	major warm 129bpm
-005	music	192.00	4.3	3881108	12	005/005.ogg	005	Some Weirdo	major dark calm peaceful gentle 81bpm
+005	music	192.00	4.3	3881108	12	005/005.ogg	005: 005	Some Weirdo	major dark calm peaceful gentle 81bpm
 02-on-a-prayer-chapter-2-vanished-without-a-trac	music	186.23	-1.4	5961813	11	02-on-a-prayer-chapter-2-vanished-without-a-trace/02_on_a_prayer_chapter_2.mp3	02 On a Prayer Chapter 2 Vanished without a Trace	Eltonthomasmba	minor bright energetic tense intense 59bpm
 028body	music	91.43	-8.8	3779919	12	028/028body.ogg	028body	Some Weirdo	major dark warm 129bpm
 028full-1	music	109.71	-8.6	4520749	12	028/028full_1.ogg	028full 1	Some Weirdo	major warm 161bpm
@@ -6723,8 +6723,8 @@ zx-spectrum-beeper-sound-effects-39-water-tap	effect	0.21	1.1	18348	2	zx-spectru
 028parta	music	45.71	-7.8	1928489	12	028/028parta.ogg	028parta	Some Weirdo	major warm 129bpm
 028partb	music	45.71	-9.1	1928343	12	028/028partb.ogg	028partb	Some Weirdo	major dark warm 161bpm
 03-on-a-prayer-music	music	170.99	-0.8	5473637	11	03-on-a-prayer-music/03_scene3_chapter_3_music.mp3	03 On a Prayer Music	Eltonthomasmba	major bright energetic happy cheerful 81bpm
-060	music	242.52	-5.8	9802374	11	060/060a_2.ogg	060	Some Weirdo	minor energetic tense intense 92bpm
-1-4	music	149.07	2.5	1473857	13	music-pack-1/Music_Pack1_Track_1/1/1.ogg	1	phoenix1291	minor serious 108bpm
+060	music	242.52	-5.8	9802374	11	060/060a_2.ogg	060: 060	Some Weirdo	minor energetic tense intense 92bpm
+1-4	music	149.07	2.5	1473857	13	music-pack-1/Music_Pack1_Track_1/1/1.ogg	Music pack1 track 1 1: 1	phoenix1291	minor serious 108bpm
 1-2-3-4-chiptune	music	186.64	-6.7	7465866	14	1-2-3-4-chiptune/1-2-3-4 (Chiptune_0.mp3	1-2-3-4 (Chiptune)	Pro Sensory	major bright energetic happy cheerful 161bpm
 1-2-3-4-guitar	music	184.29	-4.2	2948501	14	1-2-3-4-guitar/1-2-3-4 (Guitar)_0.mp3	1-2-3-4 (Guitar)	Pro Sensory	minor serious 161bpm
 1-8th-pulse-flurry	music	115.04	-0.4	1341211	14	18th-pulse-flurry/18th Pulse Flurry_0.ogg	1/8th Pulse Flurry	Spring Spring	major bright warm 108bpm
@@ -6792,7 +6792,7 @@ zx-spectrum-beeper-sound-effects-39-water-tap	effect	0.21	1.1	18348	2	zx-spectru
 2017-12-02-in-d-minor	music	250.62	3.2	8786927	20	Zoned/2017 12 02 in D Minor.mp3	2017 12 02 in D Minor	FreePD	minor dark calm sad melancholy 81bpm
 2017-12-04-in-a-minor	music	273.06	3.0	9504980	20	Zoned/2017 12 04 in A Minor.mp3	2017 12 04 in A Minor	FreePD	major dark warm 161bpm
 2017-12-05-in-ab-major	music	285.57	4.7	9905385	20	Zoned/2017 12 05 in Ab Major.mp3	2017 12 05 in Ab Major	FreePD	major dark warm 161bpm
-24h6	music	81.50	1.9	3260080	23	24h6/24h6_2.mp3	24h6	cinameng	minor dark serious ambient
+24h6	music	81.50	1.9	3260080	23	24h6/24h6_2.mp3	24h6: 24h6	cinameng	minor dark serious ambient
 256x-oversampling	music	244.05	-9.3	9765704	25	256x-oversampling/256x_oversampling_3.mp3	256x Oversampling	sdacfn	minor bright energetic tense intense 65bpm
 28th-street-timezone	music	42.63	2.7	1706351	24	28th-street-timezone/28TH ST Timezone.mp3	28th Street Timezone	Locomule	minor serious 65bpm
 2d-metroid-like-or-shooter-music-byte-soundtrack	music	58.29	-6.9	2354271	23	2d-metroid-like-or-shooter-music/music_4/music/ByteSoundtrackLoopv2.ogg	2D Metroid-like or shooter music: Byte Soundtrack Loopv2	StormKMD	minor energetic tense intense 129bpm
@@ -6809,7 +6809,7 @@ zx-spectrum-beeper-sound-effects-39-water-tap	effect	0.21	1.1	18348	2	zx-spectru
 30-seconds-live	music	261.17	-4.8	10482541	20	Zoned/30 Seconds (Live).mp3	30 Seconds (Live)	FreePD	minor bright energetic tense intense 129bpm
 31-boid-alley	music	220.22	19.4	1105364	23	31-boid-alley/31boidalley_0.ogg	31 Boid Alley	Tozan	major calm peaceful gentle 72bpm
 31boid-deadville	music	208.68	19.7	1195801	23	31boid-deadville/31boideadville_0.ogg	31Boid Deadville	Tozan	minor calm sad melancholy 108bpm
-3x303	music	52.01	7.1	2080391	25	3x303/303_0.mp3	3x303	cinameng	major dark calm peaceful gentle 81bpm
+3x303	music	52.01	7.1	2080391	25	3x303/303_0.mp3	3x303: 3x303	cinameng	major dark calm peaceful gentle 81bpm
 3xblast-free-music-pack-15-songs-3x-blast-4x-the	music	12.80	-9.7	2258098	27	3xblast-free-music-pack-15-songs/3xBlast - Free Music Pack/3xBlast - 4xTheFloor.wav	3xBlast - Free Music Pack (15 songs): 3x Blast 4x The Floor	3xBlast	major bright energetic happy cheerful 161bpm
 3xblast-free-music-pack-15-songs-3x-blast-behind	music	57.60	-6.8	10160818	27	3xblast-free-music-pack-15-songs/3xBlast - Free Music Pack/3xBlast - Behind You.wav	3xBlast - Free Music Pack (15 songs): 3x Blast Behind You	3xBlast	major energetic happy cheerful 65bpm
 3xblast-free-music-pack-15-songs-3x-blast-free-a	music	64.00	-9.6	11289778	27	3xblast-free-music-pack-15-songs/3xBlast - Free Music Pack/3xBlast - Free as a Bird.wav	3xBlast - Free Music Pack (15 songs): 3x Blast Free as a Bird	3xBlast	major bright energetic happy cheerful 72bpm
@@ -6819,7 +6819,7 @@ zx-spectrum-beeper-sound-effects-39-water-tap	effect	0.21	1.1	18348	2	zx-spectru
 3xblast-free-music-pack-15-songs-3x-blast-skate	music	22.86	-9.2	4032178	27	3xblast-free-music-pack-15-songs/3xBlast - Free Music Pack/3xBlast - Skate Fast, Stay in School.wav	3xBlast - Free Music Pack (15 songs): 3x Blast Skate Fast, Stay in School	3xBlast	major bright energetic happy cheerful 81bpm
 3xblast-free-music-pack-15-songs-3x-blast-that-o	music	22.67	0.8	3998578	27	3xblast-free-music-pack-15-songs/3xBlast - Free Music Pack/3xBlast - That Optimisticly Sad Part.wav	3xBlast - Free Music Pack (15 songs): 3x Blast That Optimisticly Sad Part	3xBlast	major dark calm peaceful gentle 92bpm
 3xblast-free-music-pack-15-songs-3x-blast-the-sa	music	42.67	2.4	7526578	27	3xblast-free-music-pack-15-songs/3xBlast - Free Music Pack/3xBlast - The Sad Part.wav	3xBlast - Free Music Pack (15 songs): 3x Blast The Sad Part	3xBlast	major calm peaceful gentle 92bpm
-4-35	music	170.34	-8.5	6814863	11	435/4.35_0.mp3	4.35	sdacfn	minor bright energetic tense intense 92bpm
+4-35	music	170.34	-8.5	6814863	11	435/4.35_0.mp3	435: 4.35	sdacfn	minor bright energetic tense intense 92bpm
 4-chiptunes-adventure-juhani-junkala-chiptune-ad	music	41.14	-5.3	1691690	18	4-chiptunes-adventure/Juhani Junkala [Chiptune Adventures] OGG/Juhani Junkala [Chiptune Adventures] 1. Stage 1.ogg	4 Chiptunes (Adventure): Juhani Junkala [Chiptune Adventures] 1 Stage 1	SubspaceAudio	major bright energetic happy cheerful 72bpm
 4-chiptunes-adventure-juhani-junkala-chiptune-ad-2	music	56.10	-5.5	2470125	18	4-chiptunes-adventure/Juhani Junkala [Chiptune Adventures] OGG/Juhani Junkala [Chiptune Adventures] 2. Stage 2.ogg	4 Chiptunes (Adventure): Juhani Junkala [Chiptune Adventures] 2 Stage 2	SubspaceAudio	minor bright energetic tense intense 81bpm
 4-chiptunes-adventure-juhani-junkala-chiptune-ad-3	music	71.72	-5.1	3025318	18	4-chiptunes-adventure/Juhani Junkala [Chiptune Adventures] OGG/Juhani Junkala [Chiptune Adventures] 3. Boss Fight.ogg	4 Chiptunes (Adventure): Juhani Junkala [Chiptune Adventures] 3 Boss Fight	SubspaceAudio	major bright energetic happy cheerful 59bpm
@@ -6886,7 +6886,7 @@ zx-spectrum-beeper-sound-effects-39-water-tap	effect	0.21	1.1	18348	2	zx-spectru
 7daysofvgm-free-asset-pack-cosmic-combatants-ass	music	132.00	-3.5	2738824	25	7daysofvgm-free-asset-pack/cosmic_combatants_asset_pack.ogg	7DaysofVGM Free Asset Pack: cosmic combatants asset pack	LemonheadVGM	major energetic happy cheerful 81bpm
 7daysofvgm-free-asset-pack-extraterrestrial-tria	music	79.06	-0.4	1641914	25	7daysofvgm-free-asset-pack/extraterrestrial_trials_asset_pack.ogg	7DaysofVGM Free Asset Pack: extraterrestrial trials asset pack	LemonheadVGM	minor bright energetic tense intense 81bpm
 7daysofvgm-free-asset-pack-upgrades-menu-asset-p	music	65.08	-8.1	1254519	25	7daysofvgm-free-asset-pack/upgrades_menu_asset_pack.ogg	7DaysofVGM Free Asset Pack: upgrades menu asset pack	LemonheadVGM	minor serious 81bpm
-8-5	music	64.00	-3.3	2559999	23	8/8_1.mp3	8	cinameng	major energetic happy cheerful 129bpm
+8-5	music	64.00	-3.3	2559999	23	8/8_1.mp3	8: 8	cinameng	major energetic happy cheerful 129bpm
 8-bit-background-music-beansjam	music	54.85	3.9	4837420	14	8-bit-background-music-beansjam/8 Bit Background Music.wav	8 Bit Background Music #beansjam	Quitschie	major warm 72bpm
 8-bit-bassline-beansjam	music	87.26	-0.6	7696428	14	8-bit-bassline-beansjam/8 Bit Bassline.wav	8 Bit Bassline #beansjam	Quitschie	major dark warm 92bpm
 8-bit-battle-loop	music	26.65	0.6	880906	14	8-bit-battle-loop/8BitBattleLoop_0.ogg	8-Bit Battle Loop	Wolfgang_	minor bright energetic tense intense 92bpm
@@ -8680,7 +8680,7 @@ eye-of-the-storm-2	music	46.13	1.5	926741	48	eye-of-the-storm/Eye of the Storm.m
 eyes-in-the-shadows	music	86.94	4.1	10480529	50	eyes-in-the-shadows/eyes_in_the_shadows.flac	eyes in the shadows	Tsorthan Grove	major dark calm peaceful gentle 108bpm
 eyes-in-the-shadows-loop	music	64.00	4.0	8120184	50	eyes-in-the-shadows/eyes_in_the_shadows_loop.flac	eyes in the shadows loop	Tsorthan Grove	major dark calm peaceful gentle 108bpm
 eyes-of-the-ocean-loop	music	76.80	3.4	11347043	50	eyes-of-the-ocean/eyes_of_the_ocean_loop.flac	eyes of the ocean loop	Tsorthan Grove	minor dark calm sad melancholy 108bpm
-f-d	music	96.05	-2.3	3842161	54	fd/f_d.mp3	F_D	G_P	minor bright energetic tense intense 72bpm
+f-d	music	96.05	-2.3	3842161	54	fd/f_d.mp3	Fd: F_D	G_P	minor bright energetic tense intense 72bpm
 facing-it	music	115.20	-0.9	4731954	44	facing-it/Komiku - Tale on the Late - 14 Facing it_0.mp3	Facing it	Loyalty Freak Music	minor dark calm sad melancholy 108bpm
 factorio-clone-music	music	203.47	-0.2	4885402	53	factorio-clone-music/alex_0.mp3	Factorio Clone Music	Pro Sensory	major dark warm ambient
 factory	music	107.55	4.1	2581106	50	factory-0/factory_0.mp3	Factory	tamesu	minor serious 129bpm
@@ -8970,7 +8970,7 @@ g-i-g-a-w-u-f-f-l-e-r-console-0	music	346.56	0.6	6625296	53	g-i-g-a-w-u-f-f-l-e-
 g-i-g-a-w-u-f-f-l-e-r-on-dilapidated-street-0	music	367.99	1.6	7724165	53	g-i-g-a-w-u-f-f-l-e-r/g_i_g_a_w_u_f_f_l_e_r_on_dilapidated_street_0.ogg	g i g a w u f f l e r on dilapidated street 0	Spring Spring	major warm 59bpm
 g-i-g-a-w-u-f-f-l-e-r-tapsing-along-wuffleway-0	music	379.52	-0.2	6642642	53	g-i-g-a-w-u-f-f-l-e-r/g_i_g_a_w_u_f_f_l_e_r_tapsing_along_wuffleway_0.ogg	g i g a w u f f l e r tapsing along wuffleway 0	Spring Spring	major dark warm 129bpm
 g-i-g-a-w-u-f-f-l-e-r-telstar-0	music	295.84	-1.2	6267098	53	g-i-g-a-w-u-f-f-l-e-r/g_i_g_a_w_u_f_f_l_e_r_telstar_0.ogg	g i g a w u f f l e r telstar 0	Spring Spring	major warm 108bpm
-g1	music	87.93	5.2	664373	22	g1/g1_0.ogg	G1	Tozan	major bright warm 161bpm
+g1	music	87.93	5.2	664373	22	g1/g1_0.ogg	G1: G1	Tozan	major bright warm 161bpm
 galactic-temple	music	173.14	8.9	1070111	15	galactic-temple/GalacticTemple/GalacticTemple.ogg	Galactic Temple	yd	minor dark calm sad melancholy 108bpm
 galaxy	music	70.35	-0.5	1407083	54	galaxy/galaxy_0.mp3	Galaxy	limafresh	minor bright energetic tense intense 72bpm
 game-boi-collection-01-holizna-cc0-game-boi-2	music	129.95	-3.0	4728990	50	game-boi-collection/gameboi_zip_0/GameBoi Zip/01 HoliznaCC0 - Game BOI 2.ogg	Game Boi (Collection): 01 Holizna CC0 Game BOI 2	Holizna	minor bright energetic tense intense 65bpm
@@ -10775,7 +10775,7 @@ overworld-bgm	music	9.80	5.5	275424	68	overworld-bgm/overworld.mp3	Overworld (BG
 overworld-theme-platformer-0	music	33.10	5.3	670636	68	overworld-theme-0/platformer_0.ogg	Overworld Theme: platformer 0	Louswan	major bright warm 108bpm
 overworld-theme-platformer-alt-0	music	41.38	11.7	837583	68	overworld-theme-0/platformer_alt_0.ogg	Overworld Theme: platformer alt 0	Louswan	major calm peaceful gentle 108bpm
 owzers-chamber	music	59.61	-3.8	1196325	13	owzers-chamber/owzers chamber.mp3	owzers chamber	Bobjt	minor bright serious 129bpm
-p1	music	72.05	-2.0	2881900	68	p1/p1.mp3	P1	G_P	minor dark calm sad melancholy 92bpm
+p1	music	72.05	-2.0	2881900	68	p1/p1.mp3	P1: P1	G_P	minor dark calm sad melancholy 92bpm
 pacific-ocean	music	141.09	-3.1	6462945	69	pacific-ocean/Pacific Ocean_1.ogg	Pacific Ocean	josepharaoh99	major bright energetic happy cheerful 129bpm
 pack-of-loopable-game-music-cave-loop	music	48.04	-5.7	1919916	15	pack-of-loopable-game-music/loops_1/cave-loop.mp3	Pack of loopable game music: cave loop	obscure music	major bright energetic happy cheerful 81bpm
 pack-of-loopable-game-music-dark-cave	music	216.03	-7.2	8633880	15	pack-of-loopable-game-music/loops_1/Dark Cave.mp3	Pack of loopable game music: Dark Cave	obscure music	major energetic happy cheerful 108bpm

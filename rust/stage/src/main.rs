@@ -261,7 +261,7 @@ fn main() {
         }
         "mcp" => {
             let path = arg(1).to_string();
-            let (p, dir) = if Path::new(&path).exists() { load(&path) } else { (Project::default(), PathBuf::from(".")) };
+            let (p, dir) = if Path::new(&path).exists() { load(&path) } else { (Project::default(), Path::new(&path).parent().map(PathBuf::from).unwrap_or_default()) };
             let mut st = Studio::new(p, library(), dir, Arc::new(Web::default()), Arc::new(EngineAssets));
             std::env::set_var("RUSTUDIO_NO_AUDIO", "1");
             st.engine = Some(Arc::new(Engine::start(engine::Options { scratch: std::env::temp_dir().join("reel"), account: false, size: [960, 540] })));

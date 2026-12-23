@@ -698,7 +698,7 @@ impl Studio {
                     .map(|s| json!({ "sound": s.key, "kind": s.kind, "title": s.name }))
                     .collect();
                 let limit = args["limit"].as_u64().unwrap_or(12).clamp(1, 40) as usize;
-                found.extend(tunes::search(q, kind, num("min_seconds"), num("max_seconds"), limit).into_iter().map(|t| json!({ "sound": t.key, "kind": t.kind, "title": t.title, "seconds": t.seconds.round(), "about": t.words })));
+                found.extend(tunes::search(q, kind, num("min_seconds"), num("max_seconds"), limit).into_iter().map(|t| json!({ "sound": t.key, "kind": t.kind, "title": t.title, "seconds": tenth(t.seconds), "about": t.words })));
                 if found.is_empty() {
                     json!({ "results": [], "hint": "Try a mood, an instrument or the thing that makes the sound; or find_sounds_online" }).into()
                 } else {

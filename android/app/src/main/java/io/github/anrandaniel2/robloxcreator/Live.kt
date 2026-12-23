@@ -142,9 +142,9 @@ fun LiveView(s: Studio, wide: Boolean) {
         Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(10.dp), Arrangement.spacedBy(8.dp), Alignment.Top) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    if (s.directing) Pill("Follow", Icons.Outlined.TrackChanges, live.optBoolean("follow")) { fingers.tell("live.set", obj("follow" to !live.optBoolean("follow"))) }
                     ScenePill(s, live)
                     Pill(if (film) "Film's camera" else "Free camera", if (film) Icons.Outlined.Videocam else Icons.Outlined.ControlCamera, film) { fingers.tell("live.set", obj("film" to !film)) }
-                    if (s.directing) Pill("Follow", Icons.Outlined.TrackChanges, live.optBoolean("follow")) { fingers.tell("live.set", obj("follow" to !live.optBoolean("follow"))) }
                 }
                 Doing(s, live)
             }

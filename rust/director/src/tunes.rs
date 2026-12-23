@@ -161,6 +161,11 @@ pub fn search(text: &str, kind: &str, shortest: f32, longest: f32, limit: usize)
                     0.0
                 };
             }
+            // Nothing asked for: a mixed handful, whole pieces with a name first.
+            if near.is_empty() {
+                let mix = t.key.bytes().fold(7u32, |h, b| h.wrapping_mul(16777619) ^ b as u32) % 1000;
+                score = mix as f32 / 1000.0 + if (2..=4).contains(&title.len()) && !t.title.contains(|c: char| c.is_ascii_digit()) && (t.kind == "effect" || t.seconds >= 30.0) { 1.0 } else { 0.0 };
+            }
             // Short titles that match say more than long ones.
             (score > 0.0 || near.is_empty()).then(|| (score - title.len() as f32 * 0.02, t))
         })
