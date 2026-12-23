@@ -196,6 +196,7 @@ fn field(url: &str, name: &str) -> Option<String> {
 
 // Search engines -------------------------------------------------------------
 
+const BRAVE: &str = "https://search.brave.com";
 pub const ENGINES: &[&str] = &["duckduckgo", "bing", "brave", "google"];
 
 fn address(engine: &str, q: &str, fresh: &str) -> String {
@@ -238,10 +239,17 @@ fn parse(engine: &str, html: &str) -> Vec<Hit> {
             }
         }
         "brave" => {
-            for block in html.split("class=\"snippet ").skip(1) {
-                let Some((url, _, title)) = links(block).into_iter().find(|l| l.0.starts_with("http") && !l.0.contains("brave.com")) else { continue };
-                let title = between(&title, "class=\"title", "</div>").map(plain).filter(|t| !t.is_empty()).unwrap_or_else(|| plain(&title));
-                let text = ["snippet-description", "class=\"content", "class=\"description"].iter().find_map(|c| between(block, c, "</div>").map(plain).filter(|t| !t.is_empty())).unwrap_or_default();
+            for block in html.split("class=\"snippet ").skip(1).filter(|b| b.split('>').next().unwrap_or("").contains("data-type=\"web\"")) {
+                // (its links may go through its own /go/ address)
+                let Some((url, _, inside)) = links(block).into_iter().find(|l| l.0.starts_with("http") || l.0.starts_with("/go/")) else { continue };
+                let url = if url.starts_with('/') { format!("{BRAVE}{url}") } else { url };
+                let mut title = between(&inside, "class=\"title", "</div>").map(plain).filter(|t| !t.is_empty()).unwrap_or_else(|| plain(&inside));
+                let site = between(&inside, "<cite", "</cite>").map(plain).unwrap_or_default();
+                let site = site.trim_start_matches("https://").split_whitespace().next().unwrap_or("").to_string();
+                if url.starts_with(BRAVE) && !site.is_empty() {
+                    title += &format!(" ({site})");
+                }
+                let text = ["class=\"content", "class=\"description"].iter().find_map(|c| between(block, c, "</div>").map(plain).filter(|t| !t.is_empty())).unwrap_or_default();
                 out.push(Hit { title, url, text });
             }
         }
@@ -296,7 +304,7 @@ fn merge(lists: Vec<Vec<Hit>>, count: usize) -> Vec<Hit> {
     for i in 0..deep {
         for h in lists.iter().filter_map(|l| l.get(i)) {
             let site = host(&h.url).to_string();
-            if hosts.iter().filter(|s| **s == site).count() < 3 && seen.insert(canonical(&h.url)) {
+            if (hosts.iter().filter(|s| **s == site).count() < 3 || h.url.starts_with(BRAVE)) && seen.insert(canonical(&h.url)) {
                 hosts.push(site);
                 out.push(h.clone());
             }
@@ -577,6 +585,12 @@ mod tests {
         let h = parse("bing", r#"<li class="b_algo" data-id iid=1><link rel="stylesheet" href="/x.css"/><div><a class="tilk" href="https://tire.ca/x"><div>tire.ca</div></a></div><div class="b_algoheader"><a href="https://tire.ca/x" h="ID"><h2>Tires</h2></a></div><div><p class="b_lineclamp3">Bikes</p></div></li>"#);
         assert_eq!((h.len(), h[0].title.as_str(), h[0].url.as_str(), h[0].text.as_str()), (1, "Tires", "https://tire.ca/x", "Bikes"));
         assert!(!related("how to stage a school play", &h) && related("bike shops", &h) && related("\u{5b66}\u{6821}", &h) && related("how to", &h));
+    }
+
+    #[test]
+    fn brave_s_page() {
+        let h = parse("brave", r#"<div class="snippet x" id="llm-snippet"><a href="https://no.org/">No</a></div><div class="snippet x" data-pos="0" data-type="web"><div><a href="/go/v1/Ae3" class="l1"><div><div>Drama</div><cite class="u"><!--[0-->https://<!--]-->drama.com <span>› blog</span></cite></div><div class="title line" title="Nine">Nine Tips</div></a><div class="generic-snippet"><div class="content d"><span>May -</span> <span>Take <strong>time</strong></span></div></div></div></div><a href="https://hackerone.com/brave">Report</a>"#);
+        assert_eq!(h, [Hit { title: "Nine Tips (drama.com)".into(), url: "https://search.brave.com/go/v1/Ae3".into(), text: "May - Take time".into() }]);
     }
 
     #[test]
