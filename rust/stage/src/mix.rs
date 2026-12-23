@@ -122,6 +122,9 @@ mod tests {
     fn cues_land_where_they_belong() {
         let cue = |id: &str, t0, t1, looped| Sfx { id: id.into(), t0, t1, vol: 0.5, looped, voice: false };
         let scene = |t0, sfx| Reel {
+            light: Default::default(),
+            tracks: vec![],
+            held: vec![],
             id: "a".into(), title: "".into(), set: "".into(), outdoors: false, clock: 12.0, mood: "".into(), t0, dur: 3.0,
             actors: vec![], cams: vec![], says: vec![], sfx, fx: vec![], enter: "cut".into(), exit: "cut".into(), cut: 0.0,
         };
