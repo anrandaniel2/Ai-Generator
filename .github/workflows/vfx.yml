@@ -1,0 +1,23 @@
+# Reads packs of effects for `library/vfx.json`; commit the result by hand
+# after a look.
+name: vfx
+on:
+  workflow_dispatch:
+  push:
+    paths: [rust/director/examples/vfx.rs]
+permissions:
+  contents: write
+  checks: write
+jobs:
+  vfx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: true }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: rust, key: director, save-if: false }
+      - run: cd rust && cargo run -p reel-director --example vfx -- ../vfx.json 2>&1 | tee ../out.txt; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: sed -n '/^## kanzero/,$p' out.txt > h.txt; [ -s h.txt ] || cp out.txt h.txt; gzip -k vfx.json; bash tools/ci-report.sh vfx h.txt vfx.json.gz h.txt
+        env: { GH_TOKEN: "${{ github.token }}" }

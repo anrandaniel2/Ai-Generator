@@ -21,6 +21,7 @@ pub mod signin;
 pub mod tools;
 pub mod tunes;
 pub mod validate;
+pub mod vfx;
 pub mod view;
 pub mod voice;
 pub mod web;
