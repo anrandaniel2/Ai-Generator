@@ -146,4 +146,18 @@ mod tests {
         assert!(look(&r, &p).is_err(), "the last call failed: not over yet");
         assert_eq!(look(&r, &p), Ok(Step::Session("_|secret".into())));
     }
+
+    /// Roblox itself still answers as this expects: a code, that then waits,
+    /// also when asked by an app that has started anew.
+    #[test]
+    #[ignore = "asks Roblox"]
+    fn roblox_gives_a_code() {
+        let p = begin(&crate::net::Web::default()).unwrap();
+        assert!(p.code.len() >= 4 && !p.key.is_empty());
+        let kept: Pending = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(look(&crate::net::Web::default(), &kept).unwrap(), Step::Waiting);
+        // nobody has confirmed it, so there is no session to be had
+        assert!(!matches!(finish(&crate::net::Web::default(), &kept), Ok(Step::Session(_))));
+        assert!(matches!(look(&crate::net::Web::default(), &Pending { code: "NOSUCH".into(), key: "x".into() }), Ok(Step::Ended(_))));
+    }
 }

@@ -20,7 +20,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: rust, key: director }
       - name: test
-        run: cd rust && cargo test -p reel-director 2>&1 | tee ../out.txt; exit ${PIPESTATUS[0]}
+        run: |
+          cd rust && cargo test -p reel-director 2>&1 | tee ../out.txt; r=${PIPESTATUS[0]}
+          # (with Roblox itself; its bad days don't fail a build)
+          cargo test -p reel-director --lib -- --ignored 2>&1 | tail -15 | tee -a ../out.txt
+          exit $r
       - if: always()
         run: bash tools/ci-report.sh director out.txt
         env: { GH_TOKEN: "${{ github.token }}" }
