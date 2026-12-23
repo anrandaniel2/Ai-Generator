@@ -54,7 +54,7 @@ fn plain(v: &Variant) -> Option<Value> {
         Variant::Vector2(v) => json!({ "v2": [r3(v.x), r3(v.y)] }),
         Variant::Vector3(v) => json!({ "v3": [r3(v.x), r3(v.y), r3(v.z)] }),
         Variant::Color3(c) => json!({ "rgb": [r3(c.r), r3(c.g), r3(c.b)] }),
-        Variant::Color3uint8(c) => json!({ "rgb": [c.r, c.g, c.b].map(|v| r3(v as f32 / 255.0)) }),
+        Variant::Color3uint8(c) => json!({ "rgb": ([c.r, c.g, c.b].map(|v| r3(v as f32 / 255.0))) }),
         Variant::NumberRange(r) => json!({ "nr": [r3(r.min), r3(r.max)] }),
         Variant::NumberSequence(s) => json!({ "ns": s.keypoints.iter().map(|k| [r3(k.time), r3(k.value), r3(k.envelope)]).collect::<Vec<_>>() }),
         Variant::ColorSequence(s) => json!({ "cs": s.keypoints.iter().map(|k| [r3(k.time), r3(k.color.r), r3(k.color.g), r3(k.color.b)]).collect::<Vec<_>>() }),

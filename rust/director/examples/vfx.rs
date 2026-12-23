@@ -58,4 +58,3 @@ fn main() {
     out.insert("refused".into(), refused.iter().map(|r| json!(r)).collect());
     std::fs::write(std::env::args().nth(1).unwrap(), serde_json::to_string(&out).unwrap()).unwrap();
 }
-//

@@ -19,5 +19,5 @@ jobs:
         with: { workspaces: rust, key: director, save-if: false }
       - run: cd rust && cargo run -p reel-director --example vfx -- ../vfx.json 2>&1 | tee ../out.txt; exit ${PIPESTATUS[0]}
       - if: always()
-        run: sed -n '/^## kanzero/,$p' out.txt > h.txt; [ -s h.txt ] || cp out.txt h.txt; gzip -k vfx.json || true; bash tools/ci-report.sh vfx h.txt vfx.json.gz h.txt
+        run: sed -n '/^## kanzero/,$p' out.txt > h.txt; [ -s h.txt ] || grep -vE '^ +(Compiling|Downloaded)' out.txt > h.txt; gzip -k vfx.json || true; bash tools/ci-report.sh vfx h.txt vfx.json.gz h.txt
         env: { GH_TOKEN: "${{ github.token }}" }
