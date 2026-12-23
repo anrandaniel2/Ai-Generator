@@ -1,0 +1,22 @@
+# Rebuilds library/sounds.tsv, the catalogue of CC0 music and sound effects.
+# The result is attached to the commit's check run as a blob; commit it by
+# hand after a look.
+name: sounds
+on:
+  workflow_dispatch:
+  push:
+    paths: [tools/harvest-sounds.py]
+permissions:
+  contents: write
+  checks: write
+jobs:
+  sounds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg python3-numpy
+      - run: python3 tools/harvest-sounds.py library/sounds.tsv 2>&1 | tee out.txt; exit ${PIPESTATUS[0]}
+      - if: always()
+        run: bash tools/ci-report.sh sounds out.txt library/sounds.tsv
