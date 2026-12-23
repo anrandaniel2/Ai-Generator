@@ -390,17 +390,17 @@ impl Stage {
         self.attribute("ReelReady") == Some(Value::Bool(true))
     }
 
-    /// Runs a chunk on the client, stepping the film while it yields.
+    /// Runs a chunk on the client, stepping the film while it yields. As a
+    /// function, since Roblox gives a client no `loadstring`.
     pub fn luau(&mut self, code: &str) -> Result<Value, String> {
         if !self.game.is_playing() {
             return Err("no film is open".into());
         }
-        let eq = "=".repeat((0..).find(|n| !code.contains(&format!("]{}]", "=".repeat(*n)))).unwrap());
         self.set("ReelResult", "nil");
         let wrapped = format!(
-            "local f, e = loadstring([{eq}[\n{code}\n]{eq}])\n\
-             local ok, r\n\
-             if f then ok, r = pcall(f) else ok, r = false, e end\n\
+            "local function f(...) {code}\n\
+             end\n\
+             local ok, r = pcall(f)\n\
              if not ok then r = tostring(r) end\n\
              local done, j = pcall(function() return game:GetService('HttpService'):JSONEncode({{ ok = ok, value = r }}) end)\n\
              workspace:SetAttribute('ReelResult', done and j or '{{\"ok\":true,\"value\":\"(a value that has no JSON form)\"}}')"

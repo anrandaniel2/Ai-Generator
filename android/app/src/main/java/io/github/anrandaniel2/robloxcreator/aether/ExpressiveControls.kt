@@ -71,7 +71,7 @@ internal fun ExpressiveIconButton(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun CatalogLoadingIndicator(modifier: Modifier = Modifier) {
-    val uiContext = androidx.compose.ui.platform.LocalContext.current
+    val refreshing = androidx.compose.ui.res.stringResource(R.string.ui_refreshing_models)
     var phase by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         delay(200)
@@ -79,7 +79,7 @@ internal fun CatalogLoadingIndicator(modifier: Modifier = Modifier) {
         delay(4_800)
         phase = 2
     }
-    Box(modifier.semantics { contentDescription = uiContext.getString(R.string.ui_refreshing_models) }, contentAlignment = Alignment.Center) {
+    Box(modifier.semantics { contentDescription = refreshing }, contentAlignment = Alignment.Center) {
         when (phase) {
             1 -> LoadingIndicator(Modifier.fillMaxSize())
             2 -> CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = 2.dp)
