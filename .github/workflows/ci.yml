@@ -58,6 +58,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: true }
+      # One signing key for every build, so a new version installs over the last.
+      - uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: debug-keystore }
       - run: rustup target add aarch64-linux-android x86_64-linux-android
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
@@ -70,6 +73,7 @@ jobs:
       - if: always()
         run: grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' out.txt > o.txt; bash tools/ci-report.sh apk o.txt
         env: { GH_TOKEN: "${{ github.token }}" }
+      - run: keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep SHA256
       - uses: actions/upload-artifact@v4
         with: { name: roblox-creator-apk, path: android/app/build/outputs/apk/*/*.apk }
   kotlin:
