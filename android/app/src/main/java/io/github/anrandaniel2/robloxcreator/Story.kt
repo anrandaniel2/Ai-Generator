@@ -175,7 +175,7 @@ fun Story(s: Studio) {
             // and only while the conversation is on screen.
             if (LocalWorkspacePaneActive.current) {
                 FloatingSubagentDock(s.openId, s.helpers, { about = it }, { s.stopHelper(it) }, s.draft)
-                FloatingTaskDock(s.openId, if (s.directing || s.plan.all { it.status == TodoItem.Status.COMPLETED }) s.plan else emptyList())
+                if (s.ask == null) FloatingTaskDock(s.openId, if (s.directing || s.plan.all { it.status == TodoItem.Status.COMPLETED }) s.plan else emptyList())
             }
             Composer(s, Modifier.widthIn(max = 760.dp))
         }
