@@ -348,10 +348,6 @@ private fun Bar(e: Editor, tab: Int, onTab: (Int) -> Unit, beside: Boolean, wide
             }
         }
         Spacer(Modifier.weight(1f))
-        if (beside) {
-            Tiny(Icons.AutoMirrored.Outlined.Undo, "Undo the last change", if (s.canUndo) Rs.text else Rs.line) { if (s.canUndo) s.undo() }
-            Tiny(Icons.AutoMirrored.Outlined.Redo, "Redo the last change", if (s.canRedo) Rs.text else Rs.line) { if (s.canRedo) s.redo() }
-        }
         if (wide) Tiny(if (s.whole) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen, if (s.whole) "Beside the story" else "Whole window", Rs.text) { s.whole = !s.whole }
     }
 }
