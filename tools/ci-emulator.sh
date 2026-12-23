@@ -76,7 +76,7 @@ adb shell am start -W -n $app/.MainActivity; sleep 20
 gone "Downloading Roblox" 30
 tap "Open the sidebar" 2; tap "Short" 4; shot short
 tap "More" 2; tap "Export" 3; tap "1920" 2; shot sizes; tap "× 480" 2; tap "Make the video" 10; shot exporting
-gone "Keep Roblox Creator open" 200; sleep 3; shot exported; alive export
+gone "Long films take a while" 200; sleep 3; shot exported; alive export
 adb exec-out run-as $app cat cache/exports/film.mp4 > emu/film.mp4
 ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,duration,sample_rate -of compact emu/film.mp4
 ffmpeg -v error -y -ss 1.5 -i emu/film.mp4 -frames:v 1 emu/99-exported-frame.png

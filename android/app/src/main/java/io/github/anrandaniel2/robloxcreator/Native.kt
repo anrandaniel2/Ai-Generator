@@ -28,6 +28,11 @@ object Native {
         y: ByteBuffer, yRow: Int, u: ByteBuffer, v: ByteBuffer, uvRow: Int, uvStep: Int,
     ): ByteArray
 
+    /** The other way round: Rust runs a command in the phone's shell. */
+    @JvmStatic
+    fun shell(command: ByteArray, seconds: Int): ByteArray =
+        try { Phone.run(String(command), seconds) } catch (e: Exception) { obj("error" to (e.message ?: "$e")).toString() }.toByteArray()
+
     fun open(answer: ByteArray): Any? {
         val r = JSONObject(String(answer))
         if (r.has("error")) throw Refused(r.getString("error"))

@@ -28,6 +28,7 @@ private fun rgb(c: Long) = arr(listOf((c shr 16) and 255, (c shr 8) and 255, c a
 @Composable
 fun Cast(s: Studio) {
     var open by remember { mutableStateOf<String?>(null) }
+    var narrator by remember { mutableStateOf(false) }
     val people = s.project.list("characters")
     Box(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -42,8 +43,16 @@ fun Cast(s: Studio) {
                         Column(Modifier.weight(1f)) {
                             Heading(c.text("name"))
                             val inScenes = s.scenes.withIndex().filter { (_, sc) -> sc.list("cast").any { it.text("character") == c.text("id") } }.map { it.index + 1 }
-                            Quiet(c.text("rig") + if (inScenes.isEmpty()) ", in no scene" else ", in scene ${inScenes.joinToString()}")
+                            Quiet(c.text("rig") + (c.text("voice").ifEmpty { null }?.let { ", spoken by ${it.substringAfter('.')}" } ?: "") + if (inScenes.isEmpty()) ", in no scene" else ", in scene ${inScenes.joinToString()}")
                         }
+                    }
+                }
+            }
+            if (s.project != null) item {
+                Surface(Modifier.fillMaxWidth().clickable { narrator = true }, shape = RoundedCornerShape(20.dp), color = Ink.panel) {
+                    Column(Modifier.padding(14.dp)) {
+                        Heading("Narrator")
+                        Quiet(s.project?.text("narrator")?.ifEmpty { null }?.let { "Spoken by ${it.substringAfter('.')}" } ?: "Shown as text, without a voice")
                     }
                 }
             }
@@ -58,6 +67,11 @@ fun Cast(s: Studio) {
             Spacer(Modifier.width(8.dp))
             Text("Character")
         }
+    }
+    if (narrator) Sheet({ narrator = false }) {
+        Heading("Narrator")
+        Quiet("Speaks the lines that belong to nobody in the scene.")
+        VoicePicker(s, "narrator", "the narrator", s.project?.text("narrator") ?: "", 1f)
     }
     val index = people.indexOfFirst { it.text("id") == open }
     if (index >= 0) Person(s, index) { s.leaveFilm(); open = null }
@@ -87,6 +101,10 @@ private fun Person(s: Studio, index: Int, onClose: () -> Unit) {
         Text("Height ${(tall * 100).toInt()}%")
         Slider(tall, { tall = it }, valueRange = 0.6f..1.4f, onValueChangeFinished = { change { it.put("scale", (tall * 100).toInt() / 100.0) } })
 
+        Heading("Voice")
+        VoicePicker(s, c.text("id"), c.text("name"), c.text("voice"), if (c.has("pitch")) c.number("pitch") else 1f)
+
+        Heading("Avatar")
         val user = a.text("kind") == "user"
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!user, { if (user) change { it.put("avatar", obj("kind" to "outfit")) } }, { Text("Dressed here") })

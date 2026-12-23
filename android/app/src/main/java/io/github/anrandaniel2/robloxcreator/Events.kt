@@ -101,13 +101,16 @@ fun EventSheet(s: Studio, pick: Pick, at: Float, onClose: () -> Unit) {
             "dialogue" -> {
                 Choice("Who", draft.text("character"), listOf("" to "Narration") + cast, { set("character", it) }, wide)
                 OutlinedTextField(draft.text("text"), { set("text", it) }, wide, label = { Text("Text") })
+                val who = s.project.list("characters").firstOrNull { it.text("id") == draft.text("character") }
+                if ((if (who == null) s.project?.text("narrator") else who.text("voice")).orEmpty().isNotEmpty())
+                    Choice("Tone", draft.text("tone"), listOf("" to "As it is") + s.choices.optJSONArray("tones").strings().map { it to it }, { set("tone", it.ifEmpty { null }) }, wide)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     number("Starts", "start", "s")
                     number("Length", "duration", "s")
                 }
             }
             "sounds" -> {
-                choice("Sound", "sound", s.choices.list("sounds").map { it.text("key") to "${it.text("name")} (${it.text("kind")})" })
+                SoundPicker(s, draft.text("sound")) { set("sound", it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     number("Starts", "start", "s")
                     number("Length, 0 to its end", "duration", "s")
@@ -139,6 +142,7 @@ fun EventSheet(s: Studio, pick: Pick, at: Float, onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             Button({
                 s.editScene { sc -> sc.array(pick.list).let { if (pick.index == null) it.put(draft) else it.put(pick.index, draft) } }
+                if (pick.list == "dialogue") s.speak(scene.text("id"))
                 onClose()
             }, enabled = whole) { Text(if (pick.index == null) "Add" else "Save") }
             Spacer(Modifier.weight(1f))

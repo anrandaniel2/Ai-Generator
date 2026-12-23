@@ -26,13 +26,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -55,7 +56,13 @@ import io.github.anrandaniel2.robloxcreator.aether.expressivePressFeedback
 import io.github.anrandaniel2.robloxcreator.aether.expressiveSpatialSpec
 import org.json.JSONObject
 
-/** The app's mark: a block that is also a play button. It turns in when it appears. */
+private val Halves = listOf(
+    "M0,56 V16 A16,16 0 0 1 16,0 H84 A16,16 0 0 1 100,16 V34 H76 V30 A6,6 0 0 0 70,24 H30 A6,6 0 0 0 24,30 V56 Z",
+    "M100,44 V84 A16,16 0 0 1 84,100 H16 A16,16 0 0 1 0,84 V66 H24 V70 A6,6 0 0 0 30,76 H70 A6,6 0 0 0 76,70 V44 Z",
+    "M42,38 L62,50 L42,62 Z",
+).map { PathParser().parsePathString(it).toPath() }
+
+/** The app's mark: a tilted block in two halves around a play button, as on its icon. It turns in when it appears. */
 @Composable
 fun Mark(size: Dp, modifier: Modifier = Modifier, replay: Any = 0) {
     val turn = remember { Animatable(0f) }
@@ -63,20 +70,17 @@ fun Mark(size: Dp, modifier: Modifier = Modifier, replay: Any = 0) {
         turn.snapTo(0f)
         turn.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 170f))
     }
-    val top = MaterialTheme.colorScheme.primary
-    val ink = MaterialTheme.colorScheme.onPrimary
-    Canvas(modifier.size(size).graphicsLayer { rotationZ = -120f * (1 - turn.value); scaleX = 0.4f + 0.6f * turn.value; scaleY = scaleX }) {
-        val w = this.size.width
-        drawRoundRect(top.copy(alpha = 0.35f), Offset(w * 0.16f, w * 0.16f), Size(w * 0.84f, w * 0.84f), CornerRadius(w * 0.2f))
-        drawRoundRect(top, Offset.Zero, Size(w * 0.84f, w * 0.84f), CornerRadius(w * 0.2f))
-        val p = Path().apply {
-            moveTo(w * 0.31f, w * 0.24f)
-            lineTo(w * 0.62f, w * 0.42f)
-            lineTo(w * 0.31f, w * 0.60f)
-            close()
+    val colour = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(modifier.size(size).graphicsLayer { rotationZ = 15f - 120f * (1 - turn.value); scaleX = 0.4f + 0.6f * turn.value; scaleY = scaleX }) {
+        // (the paths are 100 across; turned, they need a little more)
+        val k = this.size.width / 114
+        withTransform({ translate(7 * k, 7 * k); scale(k, k, Offset.Zero) }) {
+            drawPath(Halves[0], colour)
+            drawPath(Halves[1], colour.copy(alpha = 0.62f))
+            drawPath(Halves[2], ink)
+            drawPath(Halves[2], ink, style = Stroke(6f, join = StrokeJoin.Round))
         }
-        drawPath(p, ink)
-        drawPath(p, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.07f, join = androidx.compose.ui.graphics.StrokeJoin.Round))
     }
 }
 

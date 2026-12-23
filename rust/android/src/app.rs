@@ -444,7 +444,10 @@ fn slug(title: &str) -> String {
 fn timeline(p: &Project, l: &Library) -> Value {
     let c = compile::compile(p, l);
     let r = validate::check(p, l);
-    let names: serde_json::Map<String, Value> = c.clips.iter().filter_map(|id| Some((id.to_string(), p.animation(*id).or_else(|| l.get(*id))?.name.clone().into()))).collect();
+    let names: serde_json::Map<String, Value> = c.clips.iter().filter_map(|id| Some((id.to_string(), p.animation(*id).or_else(|| l.get(*id))?.name.clone().into())))
+        // (and the catalogue's sounds by their titles)
+        .chain(p.scenes.iter().flat_map(|s| &s.sounds).filter_map(|s| Some((s.sound.clone(), tunes::get(&s.sound)?.title.into()))))
+        .collect();
     // Lines that somebody has a voice for but that aren't recorded as they are.
     let unspoken: usize = p.scenes.iter().flat_map(|s| &s.dialogue).filter(|d| p.take(d).is_some() && p.recording(d).is_none()).count();
     json!({ "unspoken": unspoken, "names": names, "scenes": c.scenes, "length": p.duration(), "problems": r.problems, "notes": r.notes })
@@ -707,6 +710,11 @@ impl App {
                     self.fresh(Open { id: id.into(), project });
                     // (a damaged conversation costs itself, not the film)
                     *lock(&self.run.log) = std::fs::read(f.with_file_name("chat.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+                    let mut log = lock(&self.run.log);
+                    // The phone ended the app in the middle of it: say so, and it can go on.
+                    if log.last().is_some_and(|l| !["done", "failed"].iter().any(|e| l["event"] == *e)) {
+                        log.push(json!({ "event": "failed", "why": "The app was closed before the film was done. What it had made is kept.", "agent": 0 }));
+                    }
                 }
                 self.call("project", &Value::Null)?
             }
@@ -1162,6 +1170,7 @@ impl App {
         let story = story.to_string();
         let (dir, library, base, live) = (self.dir.clone(), self.library.clone(), self.base.clone(), self.live.clone());
         let folder = st.dir.clone();
+        let _ = save_chat(&folder, &lock(&run.log));
         std::thread::Builder::new()
             .name("reel-director".into())
             .stack_size(8 << 20)
@@ -1170,6 +1179,7 @@ impl App {
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     // What each agent has under way, for the camera to follow.
                     let doing: Mutex<HashMap<u32, (String, String)>> = Mutex::default();
+                    let kept = Mutex::new(std::time::Instant::now());
                     agent::direct(&cfg, &mut st, rustudio.as_ref(), &story, &|agent, e| {
                         match &e {
                             agent::Event::Calls { tool, args } => {
@@ -1184,7 +1194,14 @@ impl App {
                             }
                             _ => {}
                         }
-                        run.hear(agent, &e)
+                        let on = run.hear(agent, &e);
+                        // (now and then, for when the phone ends the app)
+                        let mut kept = lock(&kept);
+                        if kept.elapsed().as_secs() >= 4 {
+                            *kept = std::time::Instant::now();
+                            let _ = save_chat(&folder, &lock(&run.log));
+                        }
+                        on
                     })
                 }))
                 .unwrap_or_else(|_| Err("the director crashed".into()));

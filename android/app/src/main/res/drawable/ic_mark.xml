@@ -1,0 +1,9 @@
+<!-- The mark in one colour: notifications and themed icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:pivotX="50" android:pivotY="50" android:rotation="15" android:scaleX="0.19" android:scaleY="0.19" android:translateX="-38" android:translateY="-38">
+        <path android:fillColor="#FFFFFF" android:pathData="M0,56 V16 A16,16 0 0 1 16,0 H84 A16,16 0 0 1 100,16 V34 H76 V30 A6,6 0 0 0 70,24 H30 A6,6 0 0 0 24,30 V56 Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M100,44 V84 A16,16 0 0 1 84,100 H16 A16,16 0 0 1 0,84 V66 H24 V70 A6,6 0 0 0 30,76 H70 A6,6 0 0 0 76,70 V44 Z" />
+        <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="6" android:strokeLineJoin="round" android:pathData="M42,38 L62,50 L42,62 Z" />
+    </group>
+</vector>

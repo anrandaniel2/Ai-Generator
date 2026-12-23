@@ -1,7 +1,9 @@
 package io.github.anrandaniel2.robloxcreator
 
+import android.Manifest
 import android.app.ActivityManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -12,7 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.luminance
@@ -21,16 +23,21 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : ComponentActivity() {
-    private val studio: Studio by viewModels()
+    private val studio get() = (application as Creator).studio
+    private val notices = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         studio.start(this)
         setContent {
-            // The screen stays on while something is being made or shown.
-            val on = studio.exporting != null || studio.directing || studio.engine.optBoolean("playing")
+            val on = studio.engine.optBoolean("playing")
             LaunchedEffect(on) { if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            // How long work tells how it is going while the app is out of sight.
+            val works = studio.directing || studio.exporting != null
+            LaunchedEffect(works) {
+                if (works && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notices.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
             CreatorTheme(studio.settings.optJSONObject("look")) {
                 val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
                 LaunchedEffect(light) {
@@ -44,11 +51,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        studio.visible = true
+        Work.forget(this)
+        Phone.refresh()
         if (studio.live != null) studio.resume()
     }
 
     override fun onStop() {
         super.onStop()
+        studio.visible = false
         if (studio.shown == "film" || studio.live != null) studio.pause()
     }
 

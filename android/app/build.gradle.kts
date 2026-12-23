@@ -12,8 +12,8 @@ android {
         // Rustudio's engine needs API 28.
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
     buildTypes {
         release {
@@ -26,6 +26,8 @@ android {
     }
     buildFeatures {
         compose = true
+        // The service Shizuku runs is spoken to through one interface.
+        aidl = true
     }
 }
 
@@ -40,6 +42,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.graphics:graphics-shapes:1.0.1")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }
 
 // tools/build-native.sh puts the Rust library here.

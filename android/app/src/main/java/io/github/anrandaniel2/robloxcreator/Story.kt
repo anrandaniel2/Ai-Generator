@@ -74,7 +74,16 @@ fun doing(tool: String, a: JSONObject?): Pair<ImageVector, String> {
     fun of(key: String) = a?.text(key) ?: ""
     return when (tool) {
         "list_environments" -> Icons.Outlined.Landscape to "Looks at the sets"
-        "list_sounds" -> Icons.Outlined.MusicNote to "Listens through the sounds"
+        "search_sounds" -> Icons.Outlined.LibraryMusic to "Listens for “${of("query")}”"
+        "find_sounds_online" -> Icons.Outlined.TravelExplore to "Searches Roblox audio for “${of("query")}”"
+        "list_voices" -> Icons.Outlined.RecordVoiceOver to "Hears the voice actors"
+        "cast_voice" -> Icons.Outlined.RecordVoiceOver to "Gives ${of("character")} the voice of ${of("voice").substringAfter('.').ifEmpty { "nobody" }}"
+        "record_voices" -> Icons.Outlined.Mic to "Records the lines"
+        "create_animation" -> Icons.Outlined.Gesture to "Animates “${of("name")}” by hand"
+        "preview_animation" -> Icons.Outlined.PlayCircleOutline to "Tries an animation"
+        "web_search" -> Icons.Outlined.Language to "Searches the web for “${of("query")}”"
+        "web_fetch" -> Icons.Outlined.Language to "Reads ${android.net.Uri.parse(of("url")).host ?: "a page"}"
+        "shell" -> Icons.Outlined.PhoneAndroid to "Runs a command on this phone"
         "list_wardrobe" -> Icons.Outlined.Checkroom to "Goes through the wardrobe"
         "search_animations" -> Icons.Outlined.Search to "Searches animations for “${of("query")}”"
         "find_animations_online" -> Icons.Outlined.TravelExplore to "Searches Roblox for “${of("query")}”"
@@ -92,7 +101,7 @@ fun doing(tool: String, a: JSONObject?): Pair<ImageVector, String> {
         "add_line" -> Icons.Outlined.ChatBubbleOutline to "Adds a line"
         "add_sound" -> Icons.Outlined.MusicNote to "Adds a sound"
         "add_effect" -> Icons.Outlined.AutoAwesome to "Adds ${of("kind").ifEmpty { "an effect" }}"
-        "capture_preview" -> Icons.Outlined.PhotoCamera to "Looks at a frame of ${of("scene")}"
+        "capture_preview" -> Icons.Outlined.PhotoCamera to if ((a?.optJSONArray("times")?.length() ?: 0) > 1 || a?.has("time") != true) "Looks through ${of("scene")}" else "Looks at a frame of ${of("scene")}"
         "set_format" -> Icons.Outlined.AspectRatio to "Chooses the picture: ${of("aspect")}${of("resolution").let { if (it.isEmpty()) "" else ", ${it}p" }}"
         "set_title" -> Icons.Outlined.Title to "Calls it “${of("title")}”"
         "run_luau" -> Icons.Outlined.Terminal to "Runs a script in the film"
@@ -266,7 +275,12 @@ private fun Line(s: Studio, r: Item, last: Boolean, onHelper: (String) -> Unit) 
 @Composable
 fun Approval(s: Studio, ask: JSONObject) {
     val args = ask.optJSONObject("args")
-    val script = ask.text("tool") == "run_luau"
+    val asks = when (ask.text("tool")) {
+        "run_luau" -> "Run this script in the film?"
+        "shell" -> "Run this on your phone?"
+        "web_search", "web_fetch" -> "Look this up on the web?"
+        else -> "Allow this?"
+    }
     val who = s.helpers.firstOrNull { it.id == ask.text("agent") }?.name
     CodeCard(accent = WorkState.Waiting, collapsedRadius = 28.dp) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp)) {
@@ -274,12 +288,13 @@ fun Approval(s: Studio, ask: JSONObject) {
                 MorphingStatusBadge(WorkState.Waiting, Icons.Outlined.Shield, size = 40.dp, showOutcome = false)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(if (script) "Run this script in the film?" else "Allow this?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(asks, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Quiet(doing(ask.text("tool"), args).second + if (who != null) ", asks the helper $who" else "")
                 }
             }
             Spacer(Modifier.height(12.dp))
-            CodePanel(args?.text("code")?.ifEmpty { null } ?: args?.toString(2) ?: "", label = ask.text("tool"))
+            CodePanel(args?.text("code")?.ifEmpty { null } ?: args?.text("command")?.ifEmpty { null } ?: args?.toString(2) ?: "", label = ask.text("tool"))
+            if (ask.text("tool") == "shell") Quiet("Allowing it also allows the harmless ones that follow in this run. Whatever deletes or changes things for good is asked each time.", Modifier.padding(top = 10.dp))
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
                 TextButton({ s.answer(false) }) { Text("Don't allow") }

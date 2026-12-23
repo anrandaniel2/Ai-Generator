@@ -215,7 +215,7 @@ fun ExportSheet(s: Studio, onClose: () -> Unit) {
             at != null -> {
                 Text(if (at == 0f) "Getting the film ready" else "Filming, ${(at * 100).toInt()}%")
                 AppLinearProgressIndicator({ at }, Modifier.fillMaxWidth())
-                Quiet("Keep Roblox Creator open. Long films take a while: every frame is drawn on this device.")
+                Quiet("Long films take a while: every frame is drawn on this device. You can use other apps meanwhile; it goes on in the background.")
                 OutlinedButton({ s.stopExport() }) { Text("Stop") }
             }
             done != null -> {

@@ -123,6 +123,9 @@ class Studio(app: Application) : AndroidViewModel(app) {
     private var talk = 0
     var pickFor by mutableStateOf<String?>(null)
 
+    /** Whether the app is on the screen. */
+    var visible = false
+
     val scenes get() = project.list("scenes")
     val scene get() = scenes.getOrNull(sceneIndex)
     val compiled get() = timeline.list("scenes").firstOrNull { it.text("id") == scene?.text("id") }
@@ -182,7 +185,14 @@ class Studio(app: Application) : AndroidViewModel(app) {
                     if (project?.text("title") != title) runCatching { refreshProjects() }
                 }
                 if (wasDirecting && !directing) runCatching { refreshProjects() }
+                if (wasDirecting && !directing && !visible) {
+                    val end = log.lastOrNull { it.text("event") in listOf("done", "failed") }
+                    val title = project?.text("title")?.ifEmpty { null } ?: "Your film"
+                    if (end?.text("event") == "done") Work.tell(getApplication(), "$title is ready to watch", "The director has handed it over.")
+                    else if (end != null && end.text("why") != "stopped") Work.tell(getApplication(), "The director stopped", end.text("why"))
+                }
                 wasDirecting = directing
+                if (visible && under() != null) Work.begin(getApplication())
                 signInCode()
             }
             delay(if (page in listOf(Page.Film, Page.Live) && phase == "ready") 60 else 250)
@@ -301,7 +311,15 @@ class Studio(app: Application) : AndroidViewModel(app) {
         project = next
         // What it was before goes along: the director may be changing the
         // same film, and only what was changed here is changed there.
-        work { take(api("project.put", obj("project" to next, "base" to before)) as JSONObject) }
+        saving = work { take(api("project.put", obj("project" to next, "base" to before)) as JSONObject) }
+    }
+
+    private var saving: Job? = null
+
+    /** Records the lines that were just changed, where their speaker has a voice. */
+    fun speak(scene: String) = work {
+        saving?.join()
+        if ((timeline?.optInt("unspoken") ?: 0) > 0 && keyOf("nvidia").isNotEmpty()) tool("record_voices", obj("scene" to scene), "Recording the voice")
     }
 
     fun editScene(change: (JSONObject) -> Unit) = edit { p -> p.list("scenes").getOrNull(sceneIndex)?.let(change) }
@@ -310,8 +328,8 @@ class Studio(app: Application) : AndroidViewModel(app) {
     fun redo() = work { take(api("redo") as JSONObject) }
 
     /** One of the director's own tools, used by hand. */
-    fun tool(name: String, args: JSONObject) = work {
-        api("tool", obj("name" to name, "args" to args))
+    fun tool(name: String, args: JSONObject, what: String? = null) = work(what) {
+        api("tool", obj("name" to name, "args" to args, "keys" to allKeys()))
         take(api("project") as JSONObject)
     }
 
@@ -365,6 +383,12 @@ class Studio(app: Application) : AndroidViewModel(app) {
     /** The key kept for a service. */
     fun keyOf(service: String) = keys["key:$service"]
 
+    /** Every key by whose it is: Rust keeps none of them. */
+    fun allKeys() = JSONObject().also { all ->
+        services.forEach { all.put(it.text("id"), keyOf(it.text("id"))) }
+        choices.list("searches").forEach { "search:${it.text("id")}".let { k -> all.put(k, keys[k]) } }
+    }
+
     fun direct(story: String) = work {
         val service = services.firstOrNull { it.text("id") == settings.text("provider") } ?: JSONObject()
         if (keyOf(service.text("id")).isEmpty() && !service.text("url").startsWith("http://")) {
@@ -379,9 +403,7 @@ class Studio(app: Application) : AndroidViewModel(app) {
             draft = story
             page = Page.Story
         }
-        val all = JSONObject()
-        services.forEach { all.put(it.text("id"), keyOf(it.text("id"))) }
-        api("direct", obj("story" to story, "keys" to all, "mcp_token" to keys["mcp"]))
+        api("direct", obj("story" to story, "keys" to allKeys(), "mcp_token" to keys["mcp"], "phone" to (Phone.state == Phone.State.Ready)))
         draft = ""
         drafts.remove("")
         atWork = openId
@@ -390,7 +412,40 @@ class Studio(app: Application) : AndroidViewModel(app) {
 
     fun stopHelper(id: String) = work { api("helper.stop", obj("id" to id.toInt())) }
 
-    fun stopDirecting() = work { api("direct.stop") }
+    fun stopDirecting() = work {
+        api("direct.stop")
+        withContext(Dispatchers.IO) { Phone.stop() }
+    }
+
+    /** What goes on that should outlive the screen; for the notification. */
+    fun under(): Under? {
+        val title = project?.text("title")?.ifEmpty { null } ?: "Your film"
+        val at = exporting
+        return when {
+            at != null -> Under("Making the video", "$title · ${(at * 100).toInt()}%", at)
+            directing -> {
+                val step = log.lastOrNull { it.text("event") == "calls" }
+                val now = step?.let { doing(it.text("tool"), it.optJSONObject("args")).second } ?: "Reading the story"
+                val all = plan.size.takeIf { it > 0 }
+                val a = ask
+                Under(
+                    if (all == null) "Directing" else "Directing · ${plan.count { it.status == TodoItem.Status.COMPLETED }} of $all", now,
+                    all?.let { plan.count { t -> t.status == TodoItem.Status.COMPLETED }.toFloat() / it }?.takeIf { it > 0 },
+                    a?.let { q -> doing(q.text("tool"), q.optJSONObject("args")).second + (q.optJSONObject("args")?.let { x -> x.text("command").ifEmpty { x.text("code") } }?.ifEmpty { null }?.let { "\n$it" } ?: "") },
+                )
+            }
+            account.text("code").isNotEmpty() -> Under("Signing in to Roblox", "Confirm ${account.text("code")} in the Roblox app, then come back")
+            else -> null
+        }
+    }
+
+    /** Ends everything `under` tells about. */
+    fun stopAll() {
+        if (exporting != null) stopExport()
+        if (directing) stopDirecting()
+        if (account.text("code").isNotEmpty()) work { api("sign_in.cancel") }
+    }
+
     fun answer(allow: Boolean) = work { ask = null; api("direct.answer", obj("allow" to allow)) }
 
     fun saveSettings(s: JSONObject) = work {
@@ -417,7 +472,14 @@ class Studio(app: Application) : AndroidViewModel(app) {
         api("sign_in")
     }
 
+    private var waited = false
+
     private fun signInCode() {
+        if (waited && account.optBoolean("signed_in")) {
+            message = "Signed in to Roblox as ${account.text("name")}."
+            if (!visible) Work.tell(getApplication(), "Signed in to Roblox", "As ${account.text("name")}. You can go back to Roblox Creator.")
+        }
+        waited = account.text("code").isNotEmpty()
         if (signing && account.text("link").isNotEmpty()) {
             signing = false
             openRoblox()
@@ -471,6 +533,7 @@ class Studio(app: Application) : AndroidViewModel(app) {
                 val f = export(getApplication(), resolution, fps) { exporting = it }
                 keepFilm(getApplication(), f, title)
                 exported = f
+                if (!visible) Work.tell(getApplication(), "The video is ready", "$title is in Movies/Roblox Creator.")
             } catch (e: IllegalStateException) {
                 // (what a codec throws, a CancellationException aside)
                 if (e is kotlinx.coroutines.CancellationException) throw e

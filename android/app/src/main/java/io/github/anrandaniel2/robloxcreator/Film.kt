@@ -179,7 +179,7 @@ private fun tracks(s: Studio, scene: JSONObject): List<Pair<String, List<Bar>>> 
     val rows = ArrayList<MutableList<Bar>>()
     scene.list("sounds").withIndex().sortedBy { it.value.number("start") }.forEach { (i, c) ->
         val from = c.number("start")
-        val bar = Bar(Pick("sounds", i), from, if (c.number("duration") > 0) from + c.number("duration") else from + 2.5f, c.text("sound").replace('_', ' '), Ink.sound)
+        val bar = Bar(Pick("sounds", i), from, if (c.number("duration") > 0) from + c.number("duration") else from + 2.5f, names?.text(c.text("sound"))?.ifEmpty { null } ?: c.text("sound").replace('_', ' '), Ink.sound)
         (rows.firstOrNull { it.last().to <= from } ?: ArrayList<Bar>().also { rows += it }).add(bar)
     }
     rows.forEachIndexed { n, r -> out += (if (n == 0) "Sound" else "") to r }

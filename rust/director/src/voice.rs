@@ -260,7 +260,7 @@ fn parts(text: &str) -> Vec<String> {
                 }
                 _ => {}
             }
-            quiet == 0 && (c.is_alphanumeric() || c.is_whitespace() || (*c as u32) < 0x3100 && !(0x2190..0x2c00).contains(&(*c as u32)))
+            quiet == 0 && (c.is_alphanumeric() || c.is_whitespace() || (*c as u32) < 0x3100 && !(0x2190..0x2c00).contains(&(*c as u32)) || (0xff00..0xfff0).contains(&(*c as u32)))
         })
         .collect();
     let said = if quiet == 0 { said } else { text.replace(['[', ']', '*'], " ") };

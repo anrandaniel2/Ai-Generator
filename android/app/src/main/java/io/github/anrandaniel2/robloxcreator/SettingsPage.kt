@@ -1,8 +1,11 @@
 package io.github.anrandaniel2.robloxcreator
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -50,6 +53,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.anrandaniel2.robloxcreator.aether.Button
 import io.github.anrandaniel2.robloxcreator.aether.CatalogLoadingIndicator
 import io.github.anrandaniel2.robloxcreator.aether.ExpressiveIconButton
@@ -82,9 +86,12 @@ private val Parts = listOf(
     Part("ai", "Director", "Model and provider", "Whose model directs, and your keys", Icons.Rounded.AutoAwesome, SettingsTone.PRIMARY, "nvidia nim openrouter api key vision address server"),
     Part("helpers", "Director", "Helpers", "Agents that work on parts of a film side by side", Icons.Rounded.Groups, SettingsTone.TERTIARY, "subagents parallel at once"),
     Part("permissions", "Director", "Permissions", "What it does on its own and what it asks", Icons.Rounded.Shield, SettingsTone.SECONDARY, "allow ask never luau scripts network approve"),
+    Part("web", "Director", "Web search", "Where it looks things up", Icons.Rounded.Language, SettingsTone.PRIMARY, "internet brave tavily serper exa google key"),
+    Part("phone", "Director", "This phone", "Commands on the phone itself, through Shizuku", Icons.Rounded.PhoneAndroid, SettingsTone.TERTIARY, "shizuku shell adb terminal"),
     Part("account", "Roblox", "Roblox account", "Sign in with the Roblox app", Icons.Rounded.AccountCircle, SettingsTone.PRIMARY, "sign in login quick code avatar"),
     Part("rustudio", "Roblox", "Rustudio editor", "Work in a place that is open in Rustudio", Icons.Rounded.Hub, SettingsTone.NEUTRAL, "mcp token address server"),
     Part("look", "App", "Appearance", "Theme, colours and motion", Icons.Rounded.Palette, SettingsTone.TERTIARY, "dark light black wallpaper palette wavy progress"),
+    Part("background", "App", "In the background", "What goes on while you use other apps", Icons.Rounded.Notifications, SettingsTone.SECONDARY, "notification battery screen off running"),
     Part("about", "App", "About", "Licences and source code", Icons.Rounded.Info, SettingsTone.NEUTRAL, "version gpl mit rustudio aether"),
 )
 
@@ -137,6 +144,8 @@ fun SettingsPage(s: Studio, menu: (() -> Unit)?) = SettingsExpressiveTheme {
 private fun now(s: Studio, p: Part): String? = when (p.id) {
     "ai" -> s.settings.text("model").substringAfterLast('/').ifEmpty { null }?.let { "$it · ${s.services.firstOrNull { v -> v.text("id") == s.settings.text("provider") }?.text("name")}" }
     "account" -> if (s.account.optBoolean("signed_in")) "Signed in as ${s.account.text("name")}" else null
+    "web" -> s.choices.list("searches").firstOrNull { it.text("id") == s.settings.text("search") }?.text("name")
+    "phone" -> if (Phone.state == Phone.State.Ready) "Connected through Shizuku" else null
     "helpers" -> if (s.settings.optJSONObject("helpers")?.optBoolean("on") == false) "Off" else null
     else -> null
 }
@@ -162,6 +171,9 @@ private fun Opened(s: Studio, part: Part?, modifier: Modifier, list: @Composable
                     "ai" -> Ai(s)
                     "helpers" -> Helpers(s)
                     "permissions" -> Permissions(s)
+                    "web" -> Web(s)
+                    "phone" -> Handset(s)
+                    "background" -> Background()
                     "account" -> Account(s)
                     "rustudio" -> Editor(s)
                     "look" -> Look(s)
@@ -340,6 +352,8 @@ private val Groups = listOf(
     Triple("edit", "Change the film", null),
     Triple("network", "Search and download from Roblox", "Only what Roblox gives to anyone, or to your account"),
     Triple("preview", "Look at frames in the engine", null),
+    Triple("web", "Search and read the web", "Searches go to the service under Web search"),
+    Triple("phone", "Run commands on this phone", "Needs Shizuku. Whatever deletes or changes things for good is always asked"),
     Triple("luau", "Run scripts in the running film", "You see each script before it runs"),
 )
 
@@ -353,6 +367,85 @@ private fun Permissions(s: Studio) {
                 if (note != null) Quiet(note)
             }
             SettingsChoiceGroup(listOf("allow" to "Allow", "ask" to "Ask me", "deny" to "Never"), { it == now }, { v -> s.change { it.part("permissions").put(g, v) } })
+        }
+    }
+}
+
+@Composable
+private fun Web(s: Studio) {
+    val now = s.settings.text("search")
+    val all = listOf("" to "Free search engines") + s.choices.list("searches").map { it.text("id") to it.text("name") }
+    SettingsGroup(Modifier.settingsEntrance(0)) {
+        all.forEach { (id, name) ->
+            item({ s.change { it.put("search", id) } }, id == now) {
+                SettingsItemRow(name, subtitle = if (id.isEmpty()) "Needs nothing; may be refused when used a lot" else null, leading = { RadioButton(id == now, null) }, trailing = { if (id.isNotEmpty() && s.keys["search:$id"].isNotEmpty()) SettingsStatusPill("Key saved", true) })
+            }
+        }
+    }
+    if (now.isNotEmpty()) Panel(1) {
+        key(now) {
+            var secret by remember { mutableStateOf(s.keys["search:$now"]) }
+            OutlinedTextField(secret, { secret = it; s.keys["search:$now"] = it.trim() }, Modifier.fillMaxWidth(), label = { Text("API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+        }
+        Quiet("Kept encrypted on this device, and only sent to this service. The free engines step in when it doesn't answer.")
+    }
+}
+
+/** Shizuku, step by step: there, running, allowed. */
+@Composable
+private fun Handset(s: Studio) {
+    val context = LocalContext.current
+    val browse = browser()
+    LaunchedEffect(Unit) { Phone.refresh() }
+    Panel(0) {
+        when (Phone.state) {
+            Phone.State.Missing -> {
+                Text("Needs the Shizuku app", style = MaterialTheme.typography.titleMedium)
+                Quiet("Shizuku lets an app run commands with the rights a computer has over adb, without root. Install it, start it as it explains, then come back.")
+                Button({ browse("https://shizuku.rikka.app/download/") }) { Text("Get Shizuku") }
+            }
+            Phone.State.Asleep -> {
+                Text("Shizuku isn't running", style = MaterialTheme.typography.titleMedium)
+                Quiet("Start it in its app. Without root that is needed again after the phone restarts.")
+                Button({ context.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(context::startActivity) }) { Text("Open Shizuku") }
+            }
+            Phone.State.Unasked -> {
+                Text("Allow Roblox Creator", style = MaterialTheme.typography.titleMedium)
+                Quiet("Shizuku is running and asks you once.")
+                Button({ Phone.ask() }) { Text("Allow in Shizuku") }
+            }
+            Phone.State.Ready -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Shizuku", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    SettingsStatusPill("Connected", true)
+                }
+                Quiet("The director can now do things on this phone when you ask for them, such as opening a film in another app. You decide under Permissions how much it asks.")
+                OutlinedButton({ s.section = "permissions" }) { Text("Permissions") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Background() {
+    val context = LocalContext.current
+    var seen by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        seen++
+        onPauseOrDispose {}
+    }
+    val (told, free) = remember(seen) {
+        context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() to
+            context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+    }
+    fun open(i: Intent) = runCatching { context.startActivity(i) }
+    Panel(0) { Quiet("Directing, exporting and signing in go on when you leave the app or turn the screen off. A notification shows how far it is, lets you answer the director and stop it.") }
+    SettingsGroup(Modifier.settingsEntrance(1)) {
+        item({ open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }) {
+            SettingsItemRow("Notifications", subtitle = if (told) null else "Off: you won't see questions from the director", trailing = { SettingsStatusPill(if (told) "On" else "Off", told) })
+        }
+        item({ open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }) {
+            SettingsItemRow("Battery", subtitle = if (free) null else "If your phone stops long work, choose “Not optimised” for Roblox Creator", trailing = { SettingsStatusPill(if (free) "Unrestricted" else "Optimised", free) })
         }
     }
 }
@@ -380,7 +473,7 @@ private fun Account(s: Studio) {
                     Text(a.text("code"), fontSize = 34.sp, fontFamily = FontFamily.Monospace, letterSpacing = 3.sp)
                     ExpressiveIconButton({ clipboard.setText(AnnotatedString(a.text("code"))); s.message = "Copied" }) { Icon(Icons.Outlined.ContentCopy, "Copy the code", Modifier.size(19.dp)) }
                 }
-                Quiet("Roblox opens with this code filled in. Confirm it there, then come back. If it doesn't show: More, Settings, Quick Log In, and type it.")
+                Quiet("Roblox opens with this code filled in. Confirm it there, then come back: it goes on waiting meanwhile, also when the app is closed. If it doesn't show: More, Settings, Quick Log In, and type it.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ s.openRoblox() }) { Text("Open Roblox") }
                     TextButton({ s.work { api("sign_in.cancel") } }) { Text("Cancel") }
@@ -475,6 +568,7 @@ private fun About(s: Studio) {
         }
         Text("Free software under the GNU GPL version 3. Its engine is Rustudio, by the Rustudio contributors, also under GPL-3.0.")
         Text("The look and many of its components come from Aether, Copyright (c) 2026 Sanuu7, used under the MIT License. The text is set in Google Sans Flex (SIL Open Font License); some icons are from Lucide (ISC License).")
+        Text("Songs and sounds are by many artists who gave them to the public domain (CC0), mostly on OpenGameArt and FreePD. Commands on the phone run through Shizuku (Apache License 2.0).")
         if (s.engine.text("gpu").isNotEmpty()) Quiet("Drawing with ${s.engine.text("gpu")}")
     }
     SettingsGroup(Modifier.settingsEntrance(1)) {
