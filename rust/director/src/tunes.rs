@@ -52,7 +52,8 @@ fn read(list: &'static str) -> Shelf {
             ["@", _, repo, commit, licence] => sources.push((repo, commit, licence)),
             [key, kind, seconds, gain, bytes, source, path, title, author, words] => tunes.push(Tune {
                 key,
-                kind,
+                // (effects that came along with somebody's music)
+                kind: if kind == "music" && seconds.parse().is_ok_and(|s: f32| s < 3.0) && !["jingle", "sting", "fanfare", "intro"].iter().any(|w| title.to_lowercase().contains(w)) { "effect" } else { kind },
                 seconds: seconds.parse().unwrap_or(0.0),
                 gain: gain.parse().unwrap_or(0.0),
                 bytes: bytes.parse().unwrap_or(0),

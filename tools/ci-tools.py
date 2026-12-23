@@ -44,7 +44,7 @@ squat = tool("create_animation", name="Tired squat", duration=2, keyframes=[
 for a in (wave, squat):
     tool("preview_animation", animation_id=a.get("animation_id", 0))
 sounds = [dict(sound=r["results"][0]["key" if "key" in r["results"][0] else "sound"], start=s, volume=v) for r, s, v in ((song, 0, .4), (door, 1, .8), (rain, 0, .3)) if r.get("results")]
-tool("write_scene", id="hello", title="Hello", environment="classroom", duration=9, cast=[dict(character="leo", at="center"), dict(character="mia", at="door")],
+tool("write_scene", id="hello", title="Hello", environment="classroom", duration=9, cast=[dict(character="leo", at="front"), dict(character="mia", at="door")],
      animations=[dict(character="leo", animation_id=wave.get("animation_id", 0), start=.5, duration=5)],
      cameras=[dict(start=0, duration=3, kind="static", subject="leo", size="full", angle=20), dict(start=3, duration=3, kind="push_in", subject="mia", size="medium"), dict(start=6, duration=3, kind="orbit", subject="leo", size="wide")],
      dialogue=[dict(character="leo", start=1, duration=2, text="Over here!")], sounds=sounds)

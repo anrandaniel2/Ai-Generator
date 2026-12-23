@@ -14,7 +14,7 @@ Nothing is generated as video. The film is a Roblox place that runs, so it can a
 | `rust/stage` | Runs a film in Rustudio, for preview and export. Also the `reel` command line tool. |
 | `third_party/rustudio` | [Rustudio](https://github.com/rustudio-org/rustudio), unmodified, as a submodule. It provides place files, avatars, R6 and R15 rigs, Luau, animation playback, lighting, particles, sound, sign-in and rendering. |
 | `library/library.json` | 530 real Roblox animations with their IDs, creators, lengths and rigs. Details only; the keyframes come from Roblox when a film plays. |
-| `library/sounds.tsv` | @COUNT@ songs, ambient recordings and sound effects in the public domain: where each is, its length, loudness and what it is about. A film downloads the ones it uses. Collected by `tools/harvest-sounds.py`. |
+| `library/sounds.tsv` | 12,665 songs, ambient recordings and sound effects in the public domain: where each is, its length, loudness and what it is about. A film downloads the ones it uses. Collected by `tools/harvest-sounds.py`. |
 | `library/demo.json` | *The Empty Seat*, the five-scene demo. It is in the app at the first start. |
 
 ## Animations

@@ -19,6 +19,14 @@ jobs:
         with: { submodules: true }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: rust, key: director }
+      - name: look
+        run: |
+          A='Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+          Q=how+to+stage+a+school+play
+          g() { curl -sSL --compressed -m 25 -A "$A" -H 'Accept: text/html' -H 'Accept-Language: en-US,en;q=0.9' -o "$1.html" -w "$1 %{http_code} %{size_download}\n" "$2" || true; }
+          { g ddg "https://html.duckduckgo.com/html/?q=$Q"; g lite "https://lite.duckduckgo.com/lite/?q=$Q"; g bing "https://www.bing.com/search?q=$Q&setlang=en"; g brave "https://search.brave.com/search?q=$Q"; g google "https://www.google.com/search?q=$Q&num=10&hl=en"; g mojeek "https://www.mojeek.com/search?q=$Q"; g startpage "https://www.startpage.com/do/search?q=$Q"; g yahoo "https://search.yahoo.com/search?p=$Q"; } | tee look.txt
+          bash tools/ci-report.sh look look.txt *.html
+        env: { GH_TOKEN: "${{ github.token }}" }
       - name: test
         run: cd rust && cargo test -p reel-director 2>&1 | tee ../out.txt; exit ${PIPESTATUS[0]}
       - if: always()
