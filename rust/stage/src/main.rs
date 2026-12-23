@@ -79,8 +79,11 @@ fn report(s: &mut Stage) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1).cloned());
-    let size = flag("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1280u32, 720]);
-    let fps: u32 = flag("--fps").and_then(|v| v.parse().ok()).unwrap_or(30);
+    let size = flag("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])));
+    let fps: Option<u32> = flag("--fps").and_then(|v| v.parse().ok());
+    // A film is drawn the way it was made unless told otherwise.
+    let picture = |p: &Project| (size.unwrap_or_else(|| p.frame.size()), fps.unwrap_or(p.frame.fps));
+    let (size, fps) = (size.unwrap_or([1280u32, 720]), fps.unwrap_or(30));
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or_else(|| die("missing argument; see the top of main.rs"));
     match arg(0) {
         "check" => {
@@ -95,6 +98,7 @@ fn main() {
         }
         "shots" => {
             let (p, dir) = load(arg(1));
+            let (size, fps) = picture(&p);
             let b = build(&p, &dir);
             let mut s = stage(size, &b.bytes, fps);
             std::fs::create_dir_all(arg(2)).unwrap_or_else(|e| die(e));
@@ -112,6 +116,7 @@ fn main() {
         }
         "render" => {
             let (p, dir) = load(arg(1));
+            let (size, fps) = picture(&p);
             let b = build(&p, &dir);
             let (sound, lost) = mix::mix(&b.compiled, mix::fetch);
             for l in lost {

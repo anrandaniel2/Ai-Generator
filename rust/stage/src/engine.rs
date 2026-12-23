@@ -261,7 +261,7 @@ fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>, view: Arc<Mut
     // Someone waiting for a picture, and the frames until it is taken.
     let mut picture: Option<(Reply<Vec<u8>>, i32)> = None;
     let mut export: Option<Export> = None;
-    let (mut camera, mut nudge, mut looped, mut stepped) = (None, None::<Nudge>, false, Instant::now());
+    let (mut camera, mut nudge, mut looped, mut stepped) = (None::<String>, None::<Nudge>, false, Instant::now());
     let (mut frames, mut since, mut fps) = (0u32, Instant::now(), 0.0);
     loop {
         // While nothing is on show there is nothing to draw: wait for work.

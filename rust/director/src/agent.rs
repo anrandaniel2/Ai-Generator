@@ -35,6 +35,8 @@ pub struct Config {
     pub max_turns: usize,
     /// Work can be handed to helpers.
     pub helpers: Option<Helpers>,
+    /// What was asked for in earlier runs on this film.
+    pub earlier: Vec<String>,
 }
 
 /// Agents the director hands parts of the film to; they work side by side.
@@ -49,7 +51,7 @@ pub struct Helpers {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { service: "NVIDIA NIM".into(), url: NIM_URL.into(), key: String::new(), model: DEFAULT_MODEL.into(), vision: true, max_turns: 60, helpers: None }
+        Config { service: "NVIDIA NIM".into(), url: NIM_URL.into(), key: String::new(), model: DEFAULT_MODEL.into(), vision: true, max_turns: 60, helpers: None, earlier: vec![] }
     }
 }
 
@@ -60,6 +62,8 @@ pub enum Event {
     Calls { tool: String, args: Value },
     Answered { tool: String, ok: bool, text: String },
     Waiting { why: String },
+    /// What there is to do, whenever it changes.
+    Plan { steps: Vec<Task> },
     /// A helper begins, and what it hands back.
     Began { title: String, task: String, model: String },
     Ended { ok: bool, text: String },
@@ -69,7 +73,7 @@ pub enum Event {
 const BRIEF: &str = r#"You direct Roblox machinima. You are given a story; you turn it into a film with the tools, using real Roblox avatars and real Roblox animations.
 
 How to work:
-1. Read list_environments, list_wardrobe and list_sounds once.
+1. Show your plan with plan: the cast, each scene by name, the last look. Keep it up to date as you finish things. Read list_environments, list_wardrobe and list_sounds once.
 2. Break the story into scenes. Give every character who matters a look of their own with create_character. Use R15 unless asked otherwise. A face doesn't move: where someone's feelings change, give them another 'face' in that scene's cast.
 3. For each scene, decide for every character what they are doing and feeling at each moment, then call search_animations for each different action or emotion. Choose by what the story needs: read the name, categories, length and loop of the results. Never use an id you haven't been given by a search.
 4. Write each scene with write_scene. Fix every problem it reports.
@@ -165,6 +169,30 @@ struct Run<'a> {
 }
 
 const DELEGATE: &str = "delegate";
+const PLAN: &str = "plan";
+
+/// A line of the director's plan.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Task {
+    pub text: String,
+    /// `todo`, `doing` or `done`.
+    pub state: String,
+}
+
+fn plan(a: &Value) -> Result<Vec<Task>, String> {
+    let steps = a["steps"].as_array().filter(|s| (1..=20).contains(&s.len())).ok_or("a plan needs 1 to 20 'steps'")?;
+    steps
+        .iter()
+        .map(|s| {
+            let text = s["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("every step needs a 'text'")?;
+            let state = s["state"].as_str().unwrap_or("todo");
+            if !["todo", "doing", "done"].contains(&state) {
+                return Err(format!("'{state}' is not a state; use todo, doing or done"));
+            }
+            Ok(Task { text: trim(text, 80), state: state.into() })
+        })
+        .collect()
+}
 
 /// Directs the story into `studio.project`. The project keeps whatever was
 /// done so far whether or not it ends well.
@@ -181,11 +209,17 @@ pub fn direct(cfg: &Config, studio: &mut Studio, rustudio: Option<&Rustudio>, st
     }
     studio.finished = false;
     studio.sync();
-    studio.project.story = story.to_string();
-    let mut task = format!("The story:\n\n{}", story.trim());
-    if !studio.project.scenes.is_empty() || !studio.project.characters.is_empty() {
-        task += "\n\nThe project already has work in it; look at it with inspect_scene and keep the characters as they are.";
-    }
+    let p = &mut studio.project;
+    let told = p.story.trim().to_string();
+    let task = if (p.scenes.is_empty() && p.characters.is_empty()) || told.is_empty() || told == story.trim() {
+        p.story = story.trim().to_string();
+        let begun = if p.scenes.is_empty() && p.characters.is_empty() { "" } else { "\n\nThe project already has work in it; look at it with inspect_scene and keep the characters as they are." };
+        format!("The story:\n\n{}{begun}", p.story)
+    } else {
+        let earlier: String = cfg.earlier.iter().map(|e| format!("\n- {}", trim(e.trim(), 600))).collect();
+        let earlier = if earlier.is_empty() { earlier } else { format!("\n\nWhat the person asked for since:{earlier}") };
+        format!("This film exists already. Its story:\n\n{told}{earlier}\n\nNow the person asks:\n\n{}\n\nLook at the film with inspect_scene first. Change what this asks for and leave the rest as it is.", story.trim())
+    };
     let run = Run { rustudio, on, made: AtomicU32::new(0) };
     turns(&run, cfg, studio, &task)?;
     studio.sync();
@@ -208,6 +242,18 @@ fn turns(run: &Run, cfg: &Config, studio: &mut Studio, task: &str) -> Result<Str
         .filter(|t| lead || !["finish", "set_title", "set_format"].contains(&t.name))
         .map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.about, "parameters": t.schema() } }))
         .collect();
+    if lead {
+        tools.push(json!({ "type": "function", "function": {
+            "name": PLAN,
+            "description": "Show the person your plan. Send the whole list each time something in it changes: one step 'doing', the finished ones 'done'.",
+            "parameters": { "type": "object", "required": ["steps"], "additionalProperties": false, "properties": {
+                "steps": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "object", "required": ["text", "state"], "additionalProperties": false, "properties": {
+                    "text": { "type": "string", "description": "Three to eight words, such as 'Scene 2: the empty seat'" },
+                    "state": { "type": "string", "enum": ["todo", "doing", "done"] }
+                } } }
+            } }
+        } }));
+    }
     if helpers.is_some() {
         tools.push(json!({ "type": "function", "function": {
             "name": DELEGATE,
@@ -280,6 +326,16 @@ fn turns(run: &Run, cfg: &Config, studio: &mut Studio, task: &str) -> Result<Str
                     Ok(_) => answers[i] = Some(Err("a helper needs a 'task'".into())),
                     Err(e) => answers[i] = Some(Err(e.clone())),
                 }
+                continue;
+            }
+            if name == PLAN && lead {
+                let steps = args.and_then(|a| plan(&a));
+                if let Ok(steps) = &steps {
+                    if !on(Event::Plan { steps: steps.clone() }) {
+                        return Err("stopped".into());
+                    }
+                }
+                answers[i] = Some(steps.map(|_| "shown".into()));
                 continue;
             }
             if !on(Event::Calls { tool: name.clone(), args: args.clone().unwrap_or(Value::Null) }) {
@@ -425,6 +481,34 @@ mod tests {
     fn calls(list: &[(&str, Value)]) -> (u16, Value) {
         let c: Vec<Value> = list.iter().enumerate().map(|(i, (n, a))| json!({ "id": format!("c{i}"), "type": "function", "function": { "name": n, "arguments": a.to_string() } })).collect();
         (200, json!({ "choices": [{ "message": { "role": "assistant", "content": null, "tool_calls": c } }] }))
+    }
+
+    #[test]
+    fn a_plan_is_checked() {
+        assert_eq!(plan(&json!({ "steps": [{ "text": " Cast ", "state": "doing" }, { "text": "Scene 1" }] })).unwrap(), [Task { text: "Cast".into(), state: "doing".into() }, Task { text: "Scene 1".into(), state: "todo".into() }]);
+        for bad in [json!({}), json!({ "steps": [] }), json!({ "steps": [{ "text": "" }] }), json!({ "steps": [{ "text": "a", "state": "x" }] })] {
+            assert!(plan(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn a_change_to_a_finished_film() {
+        let s = Script { answers: Mutex::new(vec![calls(&[("plan", json!({ "steps": [{ "text": "Rain", "state": "doing" }] })), ("finish", json!({}))])]), seen: Mutex::default() };
+        let http = Arc::new(s);
+        let mut p = project();
+        p.story = "A boy walks in.".into();
+        let mut st = Studio::new(p, library(), std::env::temp_dir(), http.clone(), Arc::new(Offline));
+        let cfg = Config { key: "k".into(), earlier: vec!["Make it night".into()], ..Config::default() };
+        let heard = Mutex::new(vec![]);
+        direct(&cfg, &mut st, None, "Now let it rain", &|_, e| {
+            heard.lock().unwrap().push(json!(e));
+            true
+        })
+        .unwrap();
+        assert_eq!(st.project.story, "A boy walks in.");
+        let task = http.seen.lock().unwrap()[0]["messages"][1]["content"].as_str().unwrap().to_string();
+        assert!(task.contains("A boy walks in.") && task.contains("- Make it night") && task.contains("Now let it rain"), "{task}");
+        assert!(heard.lock().unwrap().iter().any(|e| e["event"] == "plan"));
     }
 
     #[test]

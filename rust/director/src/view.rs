@@ -1104,9 +1104,9 @@ pub fn merge(base: &Value, mine: &Value, theirs: &Value) -> Value {
             }
             let find = |l: &[Value], i: &Value| l.iter().find(|v| id(v).as_ref() == Some(i)).cloned();
             let mut out = Vec::new();
-            // In the order of whoever changed it.
+            // In the order of whoever changed it, new ones at the end.
             let ids = |l: &[Value]| l.iter().filter_map(id).collect::<Vec<_>>();
-            let (first, second) = if ids(b) == ids(m) { (t, m) } else { (m, t) };
+            let (first, second) = if ids(b) == ids(t) { (m, t) } else { (t, m) };
             for i in ids(first).into_iter().chain(ids(second)) {
                 if out.iter().any(|v| id(v).as_ref() == Some(&i)) {
                     continue;

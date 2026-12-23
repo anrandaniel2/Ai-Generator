@@ -33,6 +33,7 @@ struct Settings {
     model: String,
     vision: bool,
     helpers: Hands,
+    look: Look,
     permissions: Permissions,
     /// A Rustudio editor's MCP server, when the user runs one.
     mcp_url: String,
@@ -41,7 +42,25 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let c = agent::Config::default();
-        Settings { provider: agent::PROVIDERS[0].0.into(), providers: vec![], model: c.model, vision: c.vision, helpers: Hands::default(), permissions: Permissions::default(), mcp_url: String::new() }
+        Settings { provider: agent::PROVIDERS[0].0.into(), providers: vec![], model: c.model, vision: c.vision, helpers: Hands::default(), look: Look::default(), permissions: Permissions::default(), mcp_url: String::new() }
+    }
+}
+
+/// How the app looks.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Look {
+    /// `black`, `dark`, `light` or `system`.
+    theme: String,
+    /// One of the app's palettes, or `wallpaper`.
+    palette: String,
+    /// Progress bars that wave.
+    wavy: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look { theme: "black".into(), palette: "FOREST".into(), wavy: true }
     }
 }
 
@@ -101,6 +120,8 @@ struct Run {
     /// Helpers ask one after another.
     asking: Mutex<()>,
     helpers: Mutex<Vec<Helper>>,
+    /// The director's plan.
+    plan: Mutex<Vec<agent::Task>>,
 }
 
 /// A helper as its card shows it.
@@ -126,6 +147,10 @@ impl Run {
 
     fn hear(&self, agent: u32, e: &agent::Event) -> bool {
         use agent::Event::*;
+        if let Plan { steps } = e {
+            *lock(&self.plan) = steps.clone();
+            return self.goes_on(agent);
+        }
         let mut line = json!(e);
         line["agent"] = agent.into();
         lock(&self.log).push(line);
@@ -270,6 +295,24 @@ fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 fn save_project(dir: &Path, o: &Open) -> Result<(), String> {
     save(&dir.join("projects").join(&o.id).join("project.json"), &serde_json::to_vec_pretty(&o.project).unwrap())
+}
+
+/// The conversation about a film, kept beside it. What the director wrote in
+/// its tools is in the film already: long arguments are left out.
+fn save_chat(folder: &Path, log: &[Value]) -> Result<(), String> {
+    let lines: Vec<Value> = log[log.len().saturating_sub(600)..]
+        .iter()
+        .cloned()
+        .map(|mut l| {
+            if l["args"].to_string().len() > 2000 {
+                if let Some(a) = l["args"].as_object_mut() {
+                    a.retain(|_, v| !v.is_array() && !v.is_object() && v.as_str().is_none_or(|s| s.len() < 400));
+                }
+            }
+            l
+        })
+        .collect();
+    save(&folder.join("chat.json"), &serde_json::to_vec(&lines).unwrap())
 }
 
 /// What the user's library adds to the built-in one.
@@ -422,6 +465,7 @@ impl App {
         lock(&self.undone).clear();
         lock(&self.run.log).clear();
         lock(&self.run.helpers).clear();
+        lock(&self.run.plan).clear();
     }
 
     fn idle(&self) -> Result<(), String> {
@@ -459,7 +503,7 @@ impl App {
                     "directing": self.run.on.load(Ordering::SeqCst),
                     "log": log.get(from.min(log.len())..),
                     "ask": lock(&self.run.ask).question,
-                    "helpers": *lock(&self.run.helpers),
+                    "helpers": *lock(&self.run.helpers), "plan": *lock(&self.run.plan),
                     "undo": lock(&self.done).len(), "redo": lock(&self.undone).len(),
                     "live": match (&self.engine, lock(&self.live.want).on) {
                         (Some(e), true) => {
@@ -506,6 +550,8 @@ impl App {
                     let f = self.folder(id)?.join("project.json");
                     let project = std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", f.display()))?;
                     self.fresh(Open { id: id.into(), project });
+                    // (a damaged conversation costs itself, not the film)
+                    *lock(&self.run.log) = std::fs::read(f.with_file_name("chat.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
                 }
                 self.call("project", &Value::Null)?
             }
@@ -891,8 +937,13 @@ impl App {
         }
         let run = self.run.clone();
         run.stop.store(false, Ordering::SeqCst);
-        lock(&run.log).clear();
+        {
+            let mut log = lock(&run.log);
+            cfg.earlier = log.iter().filter(|l| l["event"] == "asked").skip(1).filter_map(|l| l["text"].as_str().map(String::from)).collect();
+            log.push(json!({ "event": "asked", "text": story, "agent": 0 }));
+        }
         lock(&run.helpers).clear();
+        lock(&run.plan).clear();
         *lock(&run.ask) = Ask::default();
         st.permissions = s.permissions.clone();
         let asked = run.clone();
@@ -923,6 +974,7 @@ impl App {
         let rustudio = (!s.mcp_url.is_empty()).then(|| mcp::Rustudio { url: s.mcp_url, token: mcp_token.into() });
         let story = story.to_string();
         let (dir, library, base, live) = (self.dir.clone(), self.library.clone(), self.base.clone(), self.live.clone());
+        let folder = st.dir.clone();
         std::thread::Builder::new()
             .name("reel-director".into())
             .stack_size(8 << 20)
@@ -956,6 +1008,7 @@ impl App {
                 st.library.entries.into_iter().filter(|e| !base.contains(&e.id)).for_each(|e| l.merge(e));
                 let _ = save_library(&dir, &base, &l);
                 drop(l);
+                let _ = save_chat(&folder, &lock(&run.log));
                 run.on.store(false, Ordering::SeqCst);
             })
             .map_err(|e| e.to_string())?;
@@ -1104,6 +1157,11 @@ mod tests {
         assert_eq!((&p["project"]["title"], &p["project"]["scenes"][0]["duration"]), (&json!("Renamed"), &was["scenes"][0]["duration"]));
         assert_eq!(a.call("redo", &json!({})).unwrap()["project"]["scenes"][0]["duration"], 17.0);
         assert_eq!(a.call("state", &json!({})).unwrap()["undo"], 1);
+        // the conversation is still there the next time
+        let b = App::new(a.dir.clone(), a.cache.clone(), Arc::new(Fake), Arc::new(Fake), None).unwrap();
+        b.call("project.open", &json!({ "id": "the-empty-seat" })).unwrap();
+        let again = b.call("state", &json!({ "from": 0 })).unwrap()["log"].clone();
+        assert_eq!((&again[0]["event"], &again[0]["text"], again.as_array().unwrap().len()), (&json!("asked"), &json!("A story"), s["log"].as_array().unwrap().len()));
         std::fs::remove_dir_all(&a.dir).unwrap();
     }
 
