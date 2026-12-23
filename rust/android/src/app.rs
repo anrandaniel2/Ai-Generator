@@ -499,7 +499,14 @@ impl App {
                 let from = a["from"].as_u64().unwrap_or(0) as usize;
                 let log = lock(&self.run.log);
                 json!({
-                    "engine": self.engine.as_ref().map(|e| e.state()),
+                    "engine": self.engine.as_ref().map(|e| {
+                        let mut v = json!(e.state());
+                        // Roblox's app opens this at its own page for the code.
+                        if let Some(code) = v["account"]["code"].as_str().filter(|c| !c.is_empty()) {
+                            v["account"]["link"] = format!("roblox://navigation/crossdevice?code={code}").into();
+                        }
+                        v
+                    }),
                     "directing": self.run.on.load(Ordering::SeqCst),
                     "log": log.get(from.min(log.len())..),
                     "ask": lock(&self.run.ask).question,
@@ -797,11 +804,9 @@ impl App {
             }
             "live.set" => {
                 let mut v = lock(&self.engine()?.view);
-                for (k, to) in [("film", 0), ("follow", 1), ("snap", 2)] {
-                    if let Some(on) = a[k].as_bool() {
-                        *[&mut v.film, &mut v.follow, &mut v.snap][to] = on;
-                    }
-                }
+                v.film = a["film"].as_bool().unwrap_or(v.film);
+                v.follow = a["follow"].as_bool().unwrap_or(v.follow);
+                v.snap = a["snap"].as_bool().unwrap_or(v.snap);
                 Value::Null
             }
             "live.edit" => {
