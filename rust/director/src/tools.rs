@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -12,10 +13,14 @@ use serde_json::{json, Value};
 use crate::{
     clip,
     compile,
-    library::{Access, AnimationEntry, Library, Query, CATEGORIES},
+    library::{words, Access, AnimationEntry, Library, Query, CATEGORIES},
     model::*,
     net::{Assets, Http},
-    roblox, sets, validate, view,
+    phone::{self, Phone, Risk},
+    pose::{self, Moves},
+    roblox, sets, tunes, validate, view,
+    voice::{self, Voices},
+    web::{Browser, Search},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -25,12 +30,16 @@ pub enum Group {
     Read,
     /// Change the project.
     Edit,
-    /// Search and download from Roblox.
+    /// Search and download from Roblox, and have lines spoken.
     Network,
     /// Render frames in the engine.
     Preview,
     /// Run Luau in the running film.
     Luau,
+    /// Search and read the web.
+    Web,
+    /// Run shell commands on the phone through Shizuku.
+    Phone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +63,8 @@ impl Default for Permissions {
             (Network, Permission::Allow),
             (Preview, Permission::Allow),
             (Luau, Permission::Ask),
+            (Web, Permission::Allow),
+            (Phone, Permission::Ask),
         ]))
     }
 }
@@ -61,6 +72,12 @@ impl Default for Permissions {
 impl Permissions {
     pub fn of(&self, g: Group) -> Permission {
         self.0.get(&g).copied().unwrap_or(Permission::Deny)
+    }
+    /// Settings from before a group existed get its usual permission.
+    pub fn complete(&mut self) {
+        for (g, p) in Permissions::default().0 {
+            self.0.entry(g).or_insert(p);
+        }
     }
 }
 
@@ -73,6 +90,8 @@ pub trait Engine: Send + Sync {
     /// The film's picture at a time, as a PNG, and what a chunk run right
     /// then returns.
     fn capture(&self, time: f32, size: [u32; 2], probe: &str) -> Result<(Vec<u8>, Value), String>;
+    /// Several moments on one picture, in reading order.
+    fn sheet(&self, times: &[f32], size: [u32; 2], probe: &str) -> Result<(Vec<u8>, Vec<Value>), String>;
 }
 
 /// The film that everybody works on: runs a function on it.
@@ -91,6 +110,15 @@ pub struct Studio {
     pub engine: Option<Arc<dyn Engine>>,
     /// Asks the user about a tool under `Permission::Ask`.
     pub approve: Option<Approve>,
+    /// Text to speech, when there is a key for it.
+    pub voices: Option<Arc<Voices>>,
+    pub browser: Arc<Browser>,
+    /// The phone's shell, when Shizuku lets this app use it.
+    pub phone: Option<Arc<dyn Phone>>,
+    /// The user has let this run act on the phone.
+    trusted: Arc<AtomicBool>,
+    /// Where animations made here are kept.
+    pub clips: PathBuf,
     /// Set when others change the film too: `project` is then a working copy
     /// that is brought together with theirs around every tool.
     pub shared: Option<Shared>,
@@ -161,10 +189,10 @@ fn shot_props() -> Value {
     })
 }
 fn line_props() -> Value {
-    json!({ "character": { "type": "string", "description": "Empty for narration" }, "start": seconds("Seconds into the scene"), "duration": seconds("On screen"), "text": { "type": "string" } })
+    json!({ "character": { "type": "string", "description": "Empty for narration" }, "start": seconds("Seconds into the scene"), "duration": seconds("On screen; a spoken line stays as long as it is heard"), "text": { "type": "string" }, "tone": { "type": "string", "enum": voice::TONES, "description": "How it is spoken" } })
 }
 fn cue_props() -> Value {
-    json!({ "sound": { "type": "string", "description": "A name from list_sounds" }, "start": seconds("Seconds into the scene"), "duration": seconds("0 plays to its end"), "volume": { "type": "number", "minimum": 0, "maximum": 2 }, "looped": { "type": "boolean" } })
+    json!({ "sound": { "type": "string", "description": "A sound from search_sounds, or asset:<id> from find_sounds_online" }, "start": seconds("Seconds into the scene"), "duration": seconds("0 plays to its end"), "volume": { "type": "number", "minimum": 0, "maximum": 2 }, "looped": { "type": "boolean" } })
 }
 fn effect_props() -> Value {
     json!({ "kind": { "type": "string", "enum": compile::EFFECTS }, "start": seconds("Seconds into the scene"), "duration": seconds("Length"), "at": spot(), "strength": { "type": "number", "minimum": 0, "maximum": 3 } })
@@ -191,6 +219,12 @@ fn brick_props() -> Value {
         "text": { "type": "string", "description": "Writing on its front (-Z) face" }
     })
 }
+fn voice_name() -> Value {
+    json!({ "type": "string", "description": "A voice from list_voices, such as EN-US.Mia" })
+}
+fn pitch() -> Value {
+    json!({ "type": "number", "minimum": 0.75, "maximum": 1.3, "description": "1 as the actor speaks; 1.15 to 1.25 for a child, 0.85 for a giant" })
+}
 fn list(required: &[&str], props: Value) -> Value {
     json!({ "type": "array", "items": object(required, props) })
 }
@@ -205,7 +239,72 @@ fn in_scene(required: &[&str], mut props: Value) -> Value {
 
 pub const TOOLS: &[Tool] = &[
     Tool { name: "list_environments", group: Group::Read, about: "The sets, with the named marks people can stand and sit at.", schema: || object(&[], json!({})) },
-    Tool { name: "list_sounds", group: Group::Read, about: "Music, ambience and sound effects that can be used by name.", schema: || object(&[], json!({})) },
+    Tool {
+        name: "search_sounds",
+        group: Group::Read,
+        about: "Search thousands of free pieces of music, ambient recordings and sound effects by mood, instrument, genre or what makes the sound. Returns names for add_sound and write_scene.",
+        schema: || object(&["query"], json!({
+            "query": { "type": "string", "description": "Such as 'sad piano', 'tense chase', 'door creak', 'crowd cheering'" },
+            "kind": { "type": "string", "enum": ["music", "ambience", "effect"] },
+            "min_seconds": { "type": "number" }, "max_seconds": { "type": "number" }, "limit": { "type": "integer", "minimum": 1, "maximum": 40 }
+        })),
+    },
+    Tool { name: "find_sounds_online", group: Group::Network, about: "Search Roblox's Creator Store for audio when search_sounds has nothing fitting. Only returns what this account can play.", schema: || object(&["query"], json!({ "query": { "type": "string" } })) },
+    Tool { name: "list_voices", group: Group::Network, about: "The voice actors who can speak the dialogue, and the tones each can act.", schema: || object(&[], json!({ "language": { "type": "string", "description": "Such as en, es, fr, de, it, pt, ja, ko, zh, hi, vi or ar; en if left out" } })) },
+    Tool {
+        name: "cast_voice",
+        group: Group::Network,
+        about: "Give a character (or 'narrator') a voice. Their lines are spoken from then on.",
+        schema: || object(&["character", "voice"], json!({ "character": { "type": "string", "description": "A character's id, or narrator" }, "voice": voice_name(), "pitch": pitch() })),
+    },
+    Tool { name: "record_voices", group: Group::Network, about: "Record lines that have no recording yet, in one scene or the whole film. write_scene and add_line do it by themselves; this is for trying again.", schema: || object(&[], json!({ "scene": { "type": "string" } })) },
+    Tool {
+        name: "create_animation",
+        group: Group::Edit,
+        about: "Make an animation of your own from keyframes when the library has none that fits. Made again with the same name, it replaces the old one wherever it plays. Returns an animation_id.",
+        schema: || {
+            let triple = json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
+            let pose: serde_json::Map<String, Value> = pose::joints(Rig::R15).into_iter().map(|j| (j.to_string(), triple.clone())).collect();
+            object(&["name", "keyframes"], json!({
+                "name": { "type": "string", "description": "What the character does, such as 'Juggles three balls'" },
+                "about": { "type": "string", "description": "A few words to find it by later" },
+                "rig": { "type": "string", "enum": ["R15", "R6"], "description": "R15 if left out; R6 has only body, head, arms and legs" },
+                "duration": seconds("Length; the last keyframe's time if left out"), "loop": { "type": "boolean", "description": "It then comes back to the first pose at its end" },
+                "keyframes": list(&["time"], json!({
+                    "time": seconds("Seconds into the animation"),
+                    "pose": { "type": "object", "properties": pose, "additionalProperties": false, "description": "Degrees from standing upright with the arms hanging. body, waist, head: [lean forward, lean right, turn right]. Arms, legs, elbows, hands, feet: [lift forward, lift out to its side, turn inward]. Knees: [bend, 0, 0]. A joint left out is passed through; one never named keeps doing what it did." },
+                    "move": xyz("The whole body from where it stands: studs [right, up, forward]"),
+                    "ease": { "type": "string", "enum": pose::EASES, "description": "How it goes on to the next keyframe; smooth if left out" }
+                }))
+            }))
+        },
+    },
+    Tool { name: "preview_animation", group: Group::Preview, about: "See an animation played by a character: six moments of it on one picture.", schema: || object(&["animation_id"], json!({ "animation_id": { "type": "integer" }, "character": { "type": "string" } })) },
+    Tool {
+        name: "web_search",
+        group: Group::Web,
+        about: "Search the web, for facts the story needs or how something looks. Answers with titles, addresses and summaries.",
+        schema: || object(&["query"], json!({
+            "query": { "type": "string" }, "count": { "type": "integer", "minimum": 1, "maximum": 20 },
+            "freshness": { "type": "string", "enum": ["day", "week", "month", "year"] },
+            "read": { "type": "integer", "minimum": 0, "maximum": 4, "description": "How many of the first results to open and quote right away" }
+        })),
+    },
+    Tool {
+        name: "web_fetch",
+        group: Group::Web,
+        about: "Read a web page as text.",
+        schema: || object(&["url"], json!({
+            "url": { "type": "string" }, "offset": { "type": "integer", "minimum": 0, "description": "Go on from here: next_offset of the last answer" },
+            "characters": { "type": "integer", "minimum": 500, "maximum": 20000 }, "find": { "type": "string", "description": "Start where the page says this" }
+        })),
+    },
+    Tool {
+        name: "shell",
+        group: Group::Phone,
+        about: "Run a command in the phone's own shell (through Shizuku, with adb's rights). For what the person asks to be done on their phone; the film never needs it.",
+        schema: || object(&["command"], json!({ "command": { "type": "string" }, "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 600 } })),
+    },
     Tool { name: "list_wardrobe", group: Group::Read, about: "Clothes, hair, hats and faces (real catalog items) for create_character.", schema: || object(&[], json!({})) },
     Tool { name: "inspect_scene", group: Group::Read, about: "The project so far: characters, and one scene or an outline of all.", schema: || object(&[], json!({ "scene": { "type": "string" } })) },
     Tool {
@@ -247,7 +346,8 @@ pub const TOOLS: &[Tool] = &[
             "user_id": { "type": "integer" }, "shirt": { "type": "integer" }, "pants": { "type": "integer" }, "face": { "type": "integer" },
             "hair": { "type": "integer" }, "hat": { "type": "integer" },
             "skin": { "type": "array", "items": { "type": "integer" }, "minItems": 3, "maxItems": 3, "description": "RGB" },
-            "scale": { "type": "number", "minimum": 0.6, "maximum": 1.3, "description": "1 is a teenager or adult, 0.85 a child" }
+            "scale": { "type": "number", "minimum": 0.6, "maximum": 1.3, "description": "1 is a teenager or adult, 0.85 a child" },
+            "voice": voice_name(), "pitch": pitch()
         })),
     },
     Tool {
@@ -318,7 +418,12 @@ pub const TOOLS: &[Tool] = &[
         })),
     },
     Tool { name: "check", group: Group::Read, about: "Everything that would stop the film from playing, and what could be better.", schema: || object(&[], json!({})) },
-    Tool { name: "capture_preview", group: Group::Preview, about: "Render the film at a moment and report who is in frame.", schema: || in_scene(&["time"], json!({ "time": seconds("Seconds into the scene") })) },
+    Tool {
+        name: "capture_preview",
+        group: Group::Preview,
+        about: "See how a scene looks. Without a time you get its storyboard, one frame for each shot on one picture; with 'times', those moments. Also reports who is in frame and where.",
+        schema: || in_scene(&[], json!({ "time": seconds("One moment, larger: seconds into the scene"), "times": { "type": "array", "items": { "type": "number", "minimum": 0 }, "maxItems": 9, "description": "Several moments" } })),
+    },
     Tool { name: "run_luau", group: Group::Luau, about: "Run Luau in the playing film (client side) and get its return value.", schema: || object(&["code"], json!({ "code": { "type": "string" } })) },
     Tool { name: "finish", group: Group::Edit, about: "Hand the film over. Refused while check finds problems.", schema: || object(&[], json!({})) },
 ];
@@ -392,7 +497,25 @@ pub fn adopt_animations(project: &mut Project, library: &Library) {
 
 impl Studio {
     pub fn new(project: Project, library: Library, dir: PathBuf, http: Arc<dyn Http>, assets: Arc<dyn Assets>) -> Self {
-        Studio { base: project.clone(), project, library, dir, permissions: Default::default(), http, assets, engine: None, approve: None, shared: None, agent: 0, finished: false }
+        Studio {
+            base: project.clone(),
+            project,
+            library,
+            clips: dir.join("clips"),
+            dir,
+            permissions: Default::default(),
+            browser: Arc::new(Browser::new(http.clone(), Search::default())),
+            http,
+            assets,
+            engine: None,
+            approve: None,
+            voices: None,
+            phone: None,
+            trusted: Default::default(),
+            shared: None,
+            agent: 0,
+            finished: false,
+        }
     }
 
     /// Another pair of hands on the same shared film.
@@ -406,11 +529,26 @@ impl Studio {
             assets: self.assets.clone(),
             engine: self.engine.clone(),
             approve: self.approve.clone(),
+            voices: self.voices.clone(),
+            browser: self.browser.clone(),
+            phone: self.phone.clone(),
+            trusted: self.trusted.clone(),
+            clips: self.clips.clone(),
             shared: self.shared.clone(),
             base: self.base.clone(),
             agent,
             finished: false,
         }
+    }
+
+    /// The tools that are allowed and that can work here.
+    pub fn offered(&self) -> impl Iterator<Item = &'static Tool> + '_ {
+        offered(&self.permissions).filter(|t| match t.name {
+            "capture_preview" | "preview_animation" | "run_luau" => self.engine.is_some(),
+            "list_voices" | "cast_voice" | "record_voices" => self.voices.is_some(),
+            "shell" => self.phone.is_some(),
+            _ => true,
+        })
     }
 
     /// Brings this copy together with what everybody else did.
@@ -443,12 +581,26 @@ impl Studio {
         if tool.group == Group::Luau {
             check_luau(string(args, "code")?)?;
         }
-        match self.permissions.of(tool.group) {
+        let mut permission = self.permissions.of(tool.group);
+        if tool.group == Group::Phone && permission != Permission::Deny {
+            // Looking is free, what can't be undone always asks, and one yes
+            // covers the rest of the run.
+            permission = match phone::risk(string(args, "command")?) {
+                Risk::Read => Permission::Allow,
+                Risk::Destructive => Permission::Ask,
+                Risk::Control if self.trusted.load(Ordering::SeqCst) => Permission::Allow,
+                Risk::Control => permission,
+            };
+        }
+        match permission {
             Permission::Allow => {}
             Permission::Deny => return Err(format!("the user has turned {name} off")),
             Permission::Ask => {
                 if !self.approve.as_ref().is_some_and(|ask| ask(self.agent, name, args)) {
                     return Err(format!("the user didn't allow {name}"));
+                }
+                if tool.group == Group::Phone {
+                    self.trusted.store(true, Ordering::SeqCst);
                 }
             }
         }
@@ -534,7 +686,79 @@ impl Studio {
                     .collect();
                 json!(list).into()
             }
-            "list_sounds" => json!(self.library.sounds.iter().map(|s| json!({ "sound": s.key, "kind": s.kind, "title": s.name })).collect::<Vec<_>>()).into(),
+            "search_sounds" => {
+                let (q, kind) = (string(args, "query")?, args["kind"].as_str().unwrap_or(""));
+                let num = |k: &str| args[k].as_f64().unwrap_or(0.0) as f32;
+                let asked = words(q);
+                let mut found: Vec<Value> = self
+                    .library
+                    .sounds
+                    .iter()
+                    .filter(|s| (kind.is_empty() || s.kind == kind) && words(&format!("{} {}", s.key, s.name)).iter().any(|w| w.len() > 2 && asked.contains(w)))
+                    .map(|s| json!({ "sound": s.key, "kind": s.kind, "title": s.name }))
+                    .collect();
+                let limit = args["limit"].as_u64().unwrap_or(12).clamp(1, 40) as usize;
+                found.extend(tunes::search(q, kind, num("min_seconds"), num("max_seconds"), limit).into_iter().map(|t| json!({ "sound": t.key, "kind": t.kind, "title": t.title, "seconds": t.seconds.round(), "about": t.words })));
+                if found.is_empty() {
+                    json!({ "results": [], "hint": "Try a mood, an instrument or the thing that makes the sound; or find_sounds_online" }).into()
+                } else {
+                    json!({ "results": found }).into()
+                }
+            }
+            "find_sounds_online" => {
+                let found = roblox::search_audio(&*self.http, string(args, "query")?, 8)?;
+                // Many can't be read without the right account: only those that can are of use.
+                let usable: Vec<Value> = std::thread::scope(|s| {
+                    let jobs: Vec<_> = found
+                        .iter()
+                        .map(|f| {
+                            let assets = self.assets.clone();
+                            let id = f["sound"].as_str().and_then(|s| s.strip_prefix("asset:")).and_then(|i| i.parse().ok()).unwrap_or(0);
+                            s.spawn(move || assets.fetch(id).is_ok())
+                        })
+                        .collect();
+                    found.iter().zip(jobs).filter_map(|(f, j)| j.join().unwrap_or(false).then(|| f.clone())).collect()
+                });
+                json!({ "results": usable, "refused": found.len() - usable.len() }).into()
+            }
+            "list_voices" => self.speaker()?.list(args["language"].as_str().unwrap_or("en"))?.into(),
+            "cast_voice" => {
+                let who = string(args, "character")?.to_string();
+                let voice = self.voice(string(args, "voice")?)?;
+                let pitch = args["pitch"].as_f64().map(|p| p.clamp(0.75, 1.3) as f32);
+                if who == "narrator" {
+                    self.project.narrator = voice;
+                } else {
+                    let known = self.project.characters.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", ");
+                    let c = self.project.characters.iter_mut().find(|c| c.id == who).ok_or_else(|| format!("no character '{who}'; there is: {known}, and narrator"))?;
+                    c.voice = voice;
+                    c.pitch = pitch.unwrap_or(c.pitch);
+                }
+                let mut v = json!({ "ok": true });
+                self.speak(None, &mut v);
+                v.into()
+            }
+            "record_voices" => {
+                self.speaker()?;
+                let id = args["scene"].as_str().map(String::from);
+                if let Some(id) = &id {
+                    self.project.scene(id).ok_or_else(|| format!("no scene '{id}'"))?;
+                }
+                let mut v = json!({ "ok": true });
+                self.speak(id.as_deref(), &mut v);
+                v.into()
+            }
+            "web_search" => self
+                .browser
+                .search(string(args, "query")?, args["count"].as_u64().unwrap_or(8) as usize, args["freshness"].as_str().unwrap_or(""), args["read"].as_u64().unwrap_or(0) as usize)?
+                .into(),
+            "web_fetch" => self.browser.fetch(string(args, "url")?, args["offset"].as_u64().unwrap_or(0) as usize, args["characters"].as_u64().unwrap_or(12_000) as usize, args["find"].as_str().unwrap_or(""))?.into(),
+            "shell" => {
+                let phone = self.phone.clone().ok_or("Shizuku isn't connected; the user can connect it in Settings")?;
+                phone.shell(string(args, "command")?, args["timeout_seconds"].as_u64().unwrap_or(60).clamp(1, 600))?.into()
+            }
+            "create_animation" => self.make_animation(args)?,
+            "preview_animation" => self.try_animation(args)?,
             "list_wardrobe" => json!(self.library.wardrobe).into(),
             "inspect_scene" => match args["scene"].as_str() {
                 Some(id) => json!(self.project.scene(id).ok_or_else(|| format!("no scene '{id}'"))?).into(),
@@ -612,7 +836,13 @@ impl Studio {
                     Some(user_id) => Avatar::User { user_id },
                     None => Avatar::Outfit { shirt: one("shirt"), pants: one("pants"), face: one("face"), hair: some("hair"), hats: some("hat"), skin: if args["skin"].is_null() { [234, 184, 146] } else { parse(&args["skin"])? } },
                 };
+                let old = self.project.character(&id).map(|c| (c.voice.clone(), c.pitch)).unwrap_or((String::new(), 1.0));
                 let c = Character {
+                    voice: match args["voice"].as_str() {
+                        Some(v) => self.voice(v)?,
+                        None => old.0,
+                    },
+                    pitch: args["pitch"].as_f64().map_or(old.1, |p| p.clamp(0.75, 1.3) as f32),
                     id: id.clone(),
                     name: string(args, "name")?.into(),
                     rig: if args["rig"].is_null() { Rig::R15 } else { parse(&args["rig"])? },
@@ -640,9 +870,16 @@ impl Studio {
                     None => self.project.scenes.push(s),
                 }
                 self.adopt_animations();
+                let mut v = json!({ "ok": true, "scene": id });
+                self.speak(Some(&id), &mut v);
+                let lost = self.fetch_sounds(&id);
                 let mut c = compile::Compiled::default();
                 compile::scene(&self.project, &self.library, self.project.scene(&id).unwrap(), 0.0, &mut c);
-                json!({ "ok": c.problems.is_empty(), "scene": id, "problems": c.problems, "notes": c.notes }).into()
+                c.notes.extend(lost);
+                v["ok"] = c.problems.is_empty().into();
+                v["problems"] = c.problems.into();
+                v["notes"] = c.notes.into();
+                v.into()
             }
             "place_character" => {
                 let who = string(args, "character")?.to_string();
@@ -660,8 +897,26 @@ impl Studio {
             "move_character" => self.add(args, |s| &mut s.moves)?,
             "apply_animation" => self.add(args, |s| &mut s.animations)?,
             "add_camera" => self.add(args, |s| &mut s.cameras)?,
-            "add_line" => self.add(args, |s| &mut s.dialogue)?,
-            "add_sound" => self.add(args, |s| &mut s.sounds)?,
+            "add_line" => {
+                let mut o = self.add(args, |s| &mut s.dialogue)?;
+                let id = string(args, "scene")?.to_string();
+                self.speak(Some(&id), &mut o.value);
+                let mut c = compile::Compiled::default();
+                compile::scene(&self.project, &self.library, self.project.scene(&id).unwrap(), 0.0, &mut c);
+                c.notes.retain(|n| n.contains("spoken"));
+                if !c.notes.is_empty() {
+                    o.value["notes"] = c.notes.into();
+                }
+                o
+            }
+            "add_sound" => {
+                let mut o = self.add(args, |s| &mut s.sounds)?;
+                let lost = self.fetch_sounds(string(args, "scene")?);
+                if !lost.is_empty() {
+                    o.value["notes"] = lost.into();
+                }
+                o
+            }
             "add_effect" => self.add(args, |s| &mut s.effects)?,
             "edit_place" => self.add(args, |s| &mut s.props)?,
             "build_object" => {
@@ -781,24 +1036,34 @@ impl Studio {
             "check" => json!(validate::check(&self.project, &self.library)).into(),
             "capture_preview" => {
                 let id = string(args, "scene")?;
-                let t = args["time"].as_f64().ok_or("time must be a number")? as f32;
                 let s = self.project.scene(id).ok_or_else(|| format!("no scene '{id}'"))?;
-                if t > s.duration {
-                    return Err(format!("scene '{id}' is {}s long", s.duration));
+                let mut times: Vec<f32> = if args["times"].is_null() { args["time"].as_f64().map(|t| t as f32).into_iter().collect() } else { parse(&args["times"])? };
+                if let Some(t) = times.iter().find(|t| !(0.0..=s.duration).contains(*t)) {
+                    return Err(format!("{t}s is not in scene '{id}', which is {}s long", s.duration));
                 }
                 let bad = self.problems_of(id);
                 if !bad.is_empty() {
                     return Err(format!("fix these first:\n{}", bad.join("\n")));
                 }
+                if times.is_empty() {
+                    // The storyboard: the middle of every shot.
+                    let mut c = compile::Compiled::default();
+                    compile::scene(&self.project, &self.library, s, 0.0, &mut c);
+                    times = c.scenes.iter().flat_map(|r| &r.cams).map(|c| (c.t0 + c.t1) / 2.0).collect();
+                    if times.is_empty() {
+                        times.push(s.duration / 2.0);
+                    }
+                }
+                let times = spread(times, 9);
                 let from: f32 = self.project.scenes.iter().take_while(|s| s.id != id).map(|s| s.duration).sum();
-                let t = from + t;
-                let size = self.project.frame.at(540);
+                let size = self.project.frame.at(if times.len() == 1 { 540 } else { 360 });
                 let engine = self.opened()?;
-                let (png, seen) = engine.capture(t, size, IN_FRAME)?;
-                Outcome { value: json!({ "film_time": t, "in_frame": seen }), png: Some(png) }
+                let (png, seen) = engine.sheet(&times.iter().map(|t| from + t).collect::<Vec<_>>(), size, IN_FRAME)?;
+                Outcome { value: json!({ "frames": times.iter().zip(seen).map(|(t, s)| json!({ "time": tenth(*t), "in_frame": s })).collect::<Vec<_>>(), "order": "left to right, then down" }), png: Some(png) }
             }
             "run_luau" => json!({ "result": self.opened()?.luau(string(args, "code")?)? }).into(),
             "finish" => {
+                self.speak(None, &mut json!({}));
                 let r = validate::check(&self.project, &self.library);
                 if !r.problems.is_empty() {
                     return Err(format!("not yet:\n{}", r.problems.join("\n")));
@@ -808,6 +1073,160 @@ impl Studio {
             }
             _ => unreachable!(),
         })
+    }
+
+    fn speaker(&self) -> Result<Arc<Voices>, String> {
+        self.voices.clone().ok_or_else(|| "there is no NVIDIA API key for text to speech; the user can add one in Settings".into())
+    }
+
+    /// A voice's name as projects keep it; an empty one takes it away.
+    fn voice(&self, name: &str) -> Result<String, String> {
+        if name.trim().is_empty() {
+            return Ok(String::new());
+        }
+        let short = voice::short(name).ok_or_else(|| format!("'{name}' is not a voice; list_voices has them, such as EN-US.Mia"))?;
+        self.voices.as_ref().map_or(Ok(()), |v| v.check(&short))?;
+        Ok(short)
+    }
+
+    /// Records what has a voice and no recording yet, and says how long each
+    /// line of the scene takes.
+    pub fn speak(&mut self, scene: Option<&str>, out: &mut Value) {
+        let Some(voices) = self.voices.clone().filter(|_| self.permissions.of(Group::Network) == Permission::Allow) else { return };
+        let of = |p: &Project| -> Vec<voice::Take> { p.scenes.iter().filter(|s| scene.is_none_or(|i| i == s.id)).flat_map(|s| &s.dialogue).filter(|l| p.recording(l).is_none()).filter_map(|l| p.take(l)).collect() };
+        let mut todo = of(&self.project);
+        todo.dedup();
+        let mut lost: Vec<String> = Vec::new();
+        let mut made: BTreeMap<String, f32> = BTreeMap::new();
+        for some in todo.chunks(3) {
+            let got: Vec<Result<f32, String>> = std::thread::scope(|s| {
+                let jobs: Vec<_> = some.iter().map(|t| (&voices, &self.dir, t)).map(|(v, d, t)| s.spawn(move || v.record(d, t))).collect();
+                jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("the recording failed".into()))).collect()
+            });
+            for (t, r) in some.iter().zip(got) {
+                match r {
+                    Ok(s) => {
+                        made.insert(t.id(), s);
+                    }
+                    Err(e) => lost.push(e),
+                }
+            }
+            if lost.len() >= 3 {
+                break;
+            }
+        }
+        let ids: Vec<Vec<Option<String>>> = self.project.scenes.iter().map(|s| s.dialogue.iter().map(|l| self.project.take(l).map(|t| t.id())).collect()).collect();
+        for (s, ids) in self.project.scenes.iter_mut().zip(ids) {
+            for (l, id) in s.dialogue.iter_mut().zip(ids) {
+                if let Some((id, seconds)) = id.and_then(|i| made.get(&i).map(|s| (i, *s))) {
+                    l.spoken = Some(Spoken { id, seconds });
+                    // (the words stay up as long as they are heard)
+                    l.duration = l.duration.max(tenth(seconds + 0.25) as f32);
+                }
+            }
+        }
+        let p = &self.project;
+        let said: Vec<Value> = p
+            .scenes
+            .iter()
+            .filter(|s| scene.is_some_and(|i| i == s.id) || scene.is_none() && s.dialogue.iter().any(|l| l.spoken.as_ref().is_some_and(|k| made.contains_key(&k.id))))
+            .flat_map(|s| s.dialogue.iter().enumerate().filter_map(move |(i, l)| p.recording(l).map(|r| json!({ "scene": s.id, "line": i, "start": l.start, "spoken_until": tenth(l.start + r.1) }))))
+            .collect();
+        if !said.is_empty() {
+            out["spoken"] = said.into();
+        }
+        lost.dedup();
+        if !lost.is_empty() {
+            out["not_recorded"] = lost.into();
+        }
+    }
+
+    /// Downloads the catalogue's sounds a scene uses; what couldn't be had.
+    fn fetch_sounds(&self, scene: &str) -> Vec<String> {
+        let mut keys: Vec<&str> = self.project.scene(scene).into_iter().flat_map(|s| &s.sounds).map(|s| s.sound.as_str()).collect();
+        keys.sort();
+        keys.dedup();
+        let (http, dir) = (&*self.http, &*self.dir);
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = keys.into_iter().filter_map(tunes::get).map(|t| s.spawn(move || t.fetch(http, dir).err())).collect();
+            jobs.into_iter().filter_map(|j| j.join().ok().flatten()).collect()
+        })
+    }
+
+    /// A clip out of the director's own keyframes.
+    fn make_animation(&mut self, args: &Value) -> Result<Outcome, String> {
+        let m: Moves = parse(args)?;
+        let bytes = m.file()?;
+        let slug: String = words(&m.name).into_iter().collect::<Vec<_>>().join("-").chars().filter(char::is_ascii).take(40).collect();
+        let hash = bytes.iter().fold(0x811c9dc5u32, |h, b| (h ^ *b as u32).wrapping_mul(16777619));
+        let path = self.clips.join(format!("{slug}-{hash:08x}.rbxm"));
+        std::fs::create_dir_all(&self.clips).and_then(|_| std::fs::write(&path, &bytes)).map_err(|e| format!("{}: {e}", path.display()))?;
+        // (a relative path is read from the project's folder)
+        let file = path.strip_prefix(&self.dir).unwrap_or(&path).to_string_lossy().into_owned();
+        let mut e = roblox::from_file(&file, &bytes)?.remove(0);
+        e.creator = "The director".into();
+        e.source = "made".into();
+        e.keywords = args["about"].as_str().map(|a| words(a).into_iter().collect()).unwrap_or_default();
+        e.categorise();
+        // Made again: whoever played the old one plays this one.
+        let old: Vec<u64> = self.project.animations.iter().filter(|o| o.source == "made" && o.name == e.name && o.info.rigs == e.info.rigs && o.id != e.id).map(|o| o.id).collect();
+        let mut used = 0;
+        for c in self.project.scenes.iter_mut().flat_map(|s| &mut s.animations).filter(|c| old.contains(&c.animation_id)) {
+            c.animation_id = e.id;
+            used += 1;
+        }
+        self.project.animations.retain(|o| !old.contains(&o.id));
+        self.library.merge(e.clone());
+        self.adopt_animations();
+        let mut v = json!({ "ok": true, "animation_id": e.id, "name": e.name, "seconds": e.info.duration, "loop": e.info.looped });
+        if used > 0 {
+            v["replaced_in_scenes"] = used.into();
+        }
+        Ok(v.into())
+    }
+
+    /// Somebody doing one animation on the empty stage, in six moments.
+    fn try_animation(&mut self, args: &Value) -> Result<Outcome, String> {
+        let id = args["animation_id"].as_u64().ok_or("animation_id must be a whole number")?;
+        let e = self.library.get(id).or(self.project.animation(id)).cloned().ok_or("no such animation; search for one first")?;
+        let who = match args["character"].as_str() {
+            Some(c) => self.project.character(c).ok_or_else(|| format!("no character '{c}'"))?.clone(),
+            None => match self.project.characters.iter().find(|c| e.supports(c.rig)) {
+                Some(c) => c.clone(),
+                None => parse(&json!({ "id": "model", "name": "Model", "rig": e.info.rigs.first().copied().unwrap_or_default(), "avatar": { "kind": "outfit", "shirt": 607785314, "pants": 398633812 } }))?,
+            },
+        };
+        let length = if e.info.duration > 0.0 { e.info.duration.min(30.0) } else { 3.0 };
+        let mut p = self.project.clone();
+        if p.character(&who.id).is_none() {
+            p.characters.push(who.clone());
+        }
+        let from = p.duration();
+        p.scenes.push(Scene {
+            id: "~try".into(),
+            title: e.name.clone(),
+            environment: "studio".into(),
+            duration: length.max(1.0) + 0.5,
+            cast: vec![Placement { character: who.id.clone(), at: Spot::Point([0.0, 0.0]), facing: Some(Facing::Yaw(180.0)), face: None }],
+            animations: vec![Clip { character: who.id.clone(), animation_id: id, start: 0.0, duration: length, speed: 1.0, looped: None, layer: Layer::Full, fade_in: 0.0, fade_out: 0.0, weight: 1.0 }],
+            cameras: vec![Shot { start: 0.0, duration: length, kind: ShotKind::Static, subject: who.id.clone(), subject2: None, size: Size::Full, angle: 35.0, height: 0.5, fov: 50.0, handheld: false }],
+            transition: Transition { enter: "cut".into(), exit: "cut".into(), seconds: 0.0 },
+            ..Default::default()
+        });
+        adopt_animations(&mut p, &self.library);
+        let mut c = compile::Compiled::default();
+        compile::scene(&p, &self.library, p.scenes.last().unwrap(), 0.0, &mut c);
+        if !c.problems.is_empty() {
+            return Err(c.problems.join("\n"));
+        }
+        let engine = self.engine.clone().ok_or("no engine is running here, so nothing can be shown")?;
+        engine.show(&p, &self.library, &self.dir)?;
+        let times: Vec<f32> = (0..6).map(|i| length * i as f32 / 6.0 + 0.02).collect();
+        let seen = engine.sheet(&times.iter().map(|t| from + t).collect::<Vec<_>>(), [360, 360], "return true");
+        if !self.project.characters.is_empty() {
+            let _ = engine.show(&self.project, &self.library, &self.dir);
+        }
+        Ok(Outcome { value: json!({ "animation": e.name, "seconds": e.info.duration, "times": times.iter().map(|t| tenth(*t)).collect::<Vec<_>>(), "order": "left to right, then down" }), png: Some(seen?.0) })
     }
 
     /// Saves a model or place file into the project and lists it.
@@ -826,6 +1245,16 @@ impl Studio {
         self.project.models.push(ImportedModel { id: id.into(), name: name.into(), file, asset_id, environment });
         Ok(self.project.models.last().unwrap())
     }
+}
+
+fn tenth(v: f32) -> f64 {
+    (v as f64 * 10.0).round() / 10.0
+}
+
+/// At most `n` of them, evenly picked.
+fn spread(mut v: Vec<f32>, n: usize) -> Vec<f32> {
+    v.sort_by(f32::total_cmp);
+    if v.len() <= n { v } else { (0..n).map(|i| v[i * (v.len() - 1) / (n - 1)]).collect() }
 }
 
 /// Which characters the camera sees, and where on the screen.

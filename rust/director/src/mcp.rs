@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::{
     net::Http,
-    tools::{offered, Studio},
+    tools::Studio,
 };
 
 const PROTOCOL: &str = "2025-03-26";
@@ -23,7 +23,7 @@ pub fn handle(studio: &mut Studio, msg: &Value) -> Option<Value> {
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({
-            "tools": offered(&studio.permissions).map(|t| json!({ "name": t.name, "description": t.about, "inputSchema": t.schema() })).collect::<Vec<_>>()
+            "tools": studio.offered().map(|t| json!({ "name": t.name, "description": t.about, "inputSchema": t.schema() })).collect::<Vec<_>>()
         })),
         "tools/call" => {
             let empty = json!({});

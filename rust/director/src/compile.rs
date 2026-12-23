@@ -13,6 +13,7 @@ use crate::{
     model::*,
     path,
     sets::{self, Set},
+    tunes, voice,
 };
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -91,6 +92,19 @@ pub struct Sfx {
     pub vol: f32,
     #[serde(rename = "loop")]
     pub looped: bool,
+    /// Somebody speaking: long sounds make room for it.
+    pub voice: bool,
+}
+
+/// How far long sounds step back while somebody speaks.
+pub const DUCK: f32 = 0.6;
+
+impl Sfx {
+    /// 1 while this voice speaks, with a moment before and after; `t` counts
+    /// from the start of the scene. `reel_client.luau` does the same.
+    pub fn talk(&self, t: f32) -> f32 {
+        ((t - self.t0 + 0.3) / 0.3).min((self.t1 - 0.3 - t) / 0.4).clamp(0.0, 1.0)
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -551,6 +565,9 @@ pub fn sound_uri(lib: &Library, name: &str) -> Option<String> {
     if let Some(id) = id {
         return Some(format!("rbxassetid://{id}"));
     }
+    if let Some(t) = tunes::get(name) {
+        return Some(tunes::uri(t.key));
+    }
     let s = lib.sounds.iter().find(|s| s.key.eq_ignore_ascii_case(name))?;
     Some(if s.synth { crate::sfx::uri(&s.key) } else { format!("rbxassetid://{}", s.id) })
 }
@@ -604,6 +621,7 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
     let cams = w.cameras();
 
     let mut says: Vec<Say> = Vec::new();
+    let mut spoken: Vec<Sfx> = Vec::new();
     for l in &scene.dialogue {
         if !l.character.is_empty() && project.character(&l.character).is_none() {
             w.bad(format!("a line is spoken by '{}', who doesn't exist", l.character));
@@ -611,13 +629,27 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
         if l.start >= end {
             w.bad(format!("the line \"{}\" starts after the scene ends", l.text));
         }
+        if !l.tone.is_empty() && !voice::TONES.contains(&l.tone.as_str()) {
+            w.bad(format!("no tone called '{}'; there is: {}", l.tone, voice::TONES.join(", ")));
+        }
+        let mut shown = l.duration.max(0.8);
+        if let Some((id, seconds)) = project.recording(l) {
+            // (sounds fade over their last 0.6 s: words don't)
+            spoken.push(Sfx { id, t0: l.start, t1: l.start + seconds + 0.7, vol: 1.0, looped: false, voice: true });
+            shown = shown.max(seconds + 0.2);
+            if l.start + seconds > end + 0.1 {
+                w.notes.push(format!("scene '{}': \"{}\" is spoken until {:.1}s, but the scene ends at {end}s; start it earlier or lengthen the scene", scene.id, l.text, l.start + seconds));
+            }
+        } else if project.take(l).is_some() {
+            w.notes.push(format!("scene '{}': \"{}\" isn't recorded yet; record_voices does it", scene.id, l.text));
+        }
         let need = l.text.split_whitespace().count() as f32 / 4.2;
-        if l.duration < need * 0.75 {
+        if shown < need * 0.75 {
             w.notes.push(format!("scene '{}': \"{}\" is on screen {:.1}s; reading it takes about {need:.1}s", scene.id, l.text, l.duration));
         }
         says.push(Say {
             t0: l.start,
-            t1: (l.start + l.duration.max(0.8)).min(end),
+            t1: (l.start + shown).min(end),
             who: project.character(&l.character).map_or(String::new(), |c| c.name.clone()),
             text: l.text.clone(),
         });
@@ -629,14 +661,21 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
         }
     }
 
-    let mut sfx = Vec::new();
+    spoken.sort_by(|a, b| a.t0.total_cmp(&b.t0));
+    for p in spoken.windows(2) {
+        let done = p[0].t1 - 0.7;
+        if p[1].t0 < done - 0.05 {
+            w.notes.push(format!("scene '{}': the line at {:.1}s is still being spoken until {done:.1}s when the next one starts at {:.1}s; leave room for it", scene.id, p[0].t0, p[1].t0));
+        }
+    }
+    let mut sfx = spoken;
     for s in &scene.sounds {
         match sound_uri(lib, &s.sound) {
-            Some(id) => sfx.push(Sfx { id, t0: s.start, t1: if s.duration > 0.0 { (s.start + s.duration).min(end) } else { end }, vol: s.volume.clamp(0.0, 2.0), looped: s.looped }),
-            None => {
-                let names = lib.sounds.iter().map(|s| s.key.as_str()).collect::<Vec<_>>().join(", ");
-                w.bad(format!("no sound called '{}'; there is: {names}", s.sound));
+            Some(id) => {
+                let level = tunes::get(&s.sound).map_or(1.0, |t| t.volume());
+                sfx.push(Sfx { id, t0: s.start, t1: if s.duration > 0.0 { (s.start + s.duration).min(end) } else { end }, vol: s.volume.clamp(0.0, 2.0) * level, looped: s.looped, voice: false })
             }
+            None => w.bad(format!("no sound called '{}'; search_sounds finds them", s.sound)),
         }
     }
     let mut fx = Vec::new();

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::library::AnimationEntry;
+use crate::{library::AnimationEntry, voice::Take};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Rig {
@@ -21,6 +21,9 @@ pub struct Project {
     pub title: String,
     pub story: String,
     pub characters: Vec<Character>,
+    /// The voice of narration, as in `Character::voice`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub narrator: String,
     /// Animations imported into this project, with their metadata.
     pub animations: Vec<AnimationEntry>,
     /// Models and places imported from files or Roblox.
@@ -96,6 +99,9 @@ pub struct PartEdit {
 fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
 fn is_false(v: &bool) -> bool {
     !*v
 }
@@ -110,6 +116,12 @@ pub struct Character {
     /// Body height scale; children read as smaller than adults.
     #[serde(default = "one")]
     pub scale: f32,
+    /// Who speaks for them, `EN-US.Mia`; empty for subtitles only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub voice: String,
+    /// 1 is the actor's own; higher is younger, lower is bigger.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub pitch: f32,
 }
 
 /// Where a character's look comes from. Both are loaded by the engine from
@@ -404,6 +416,20 @@ pub struct Line {
     pub start: f32,
     pub duration: f32,
     pub text: String,
+    /// One of `voice::TONES`; empty for neutral.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tone: String,
+    /// The recording made of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<Spoken>,
+}
+
+/// A line's recording: good for as long as the voice, the tone and the words
+/// are those it was made from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spoken {
+    pub id: String,
+    pub seconds: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -468,6 +494,19 @@ impl Project {
     }
     pub fn character(&self, id: &str) -> Option<&Character> {
         self.characters.iter().find(|c| c.id == id)
+    }
+    /// How a line is to be spoken; None when nobody gives it a voice.
+    pub fn take(&self, l: &Line) -> Option<Take> {
+        let (voice, pitch) = match self.character(&l.character) {
+            Some(c) => (&c.voice, c.pitch),
+            None => (&self.narrator, 1.0),
+        };
+        (!voice.is_empty() && l.text.chars().any(char::is_alphanumeric)).then(|| Take { voice: voice.clone(), tone: l.tone.clone(), pitch, text: l.text.clone() })
+    }
+    /// Its recording and how long that is, if there is one that still fits.
+    pub fn recording(&self, l: &Line) -> Option<(String, f32)> {
+        let take = self.take(l)?;
+        l.spoken.as_ref().filter(|s| s.id == take.id()).map(|s| (take.uri(), s.seconds))
     }
     pub fn scene(&self, id: &str) -> Option<&Scene> {
         self.scenes.iter().find(|s| s.id == id)

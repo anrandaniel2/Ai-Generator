@@ -118,6 +118,7 @@ fn main() {
             let (p, dir) = load(arg(1));
             let (size, fps) = picture(&p);
             let b = build(&p, &dir);
+            reel_stage::supply(&b.compiled, &dir);
             let (sound, lost) = mix::mix(&b.compiled, mix::fetch);
             for l in lost {
                 eprintln!("no sound: {l}");
@@ -250,6 +251,7 @@ fn main() {
             let mut st = Studio::new(Project::default(), library(), dir, Arc::new(Web::default()), Arc::new(EngineAssets));
             std::env::set_var("RUSTUDIO_NO_AUDIO", "1");
             st.engine = Some(Arc::new(Engine::start(engine::Options { scratch: std::env::temp_dir().join("reel"), account: false, size: [960, 540] })));
+            st.voices = (!cfg.key.is_empty()).then(|| Arc::new(reel_director::voice::Voices::new(st.http.clone(), &cfg.key)));
             let r = agent::direct(&cfg, &mut st, None, &story, &|agent, e| {
                 eprintln!("{agent} {}", serde_json::to_string(&e).unwrap());
                 true

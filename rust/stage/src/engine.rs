@@ -37,8 +37,7 @@ enum Cmd {
     ExportStart(Vec<u8>, [u32; 2], u32, Reply<()>),
     ExportFrame(u32, Reply<Vec<u8>>),
     ExportEnd,
-    SignIn,
-    CancelSignIn,
+    Session(String, Reply<()>),
     SignOut,
 }
 
@@ -64,7 +63,6 @@ pub struct State {
 pub struct Account {
     pub signed_in: bool,
     pub name: String,
-    pub code: String,
     pub note: String,
 }
 
@@ -143,6 +141,8 @@ impl Engine {
         let mut show = self.show.lock().unwrap();
         let (own, compiled) = live::compiled(project, lib);
         let project = own.as_ref().unwrap_or(project);
+        // (a sound that can't be had is no reason not to show the film)
+        crate::supply(&compiled, dir);
         if let Some(place) = show.place(project, dir)? {
             if let Err(e) = self.ask(|r| Cmd::Open(place, r)) {
                 show.forget();
@@ -177,11 +177,10 @@ impl Engine {
     pub fn zoom(&self, k: f32) {
         self.send(Cmd::Set("ReelZoom", format!("{k}")));
     }
-    pub fn sign_in(&self) {
-        self.send(Cmd::SignIn);
-    }
-    pub fn cancel_sign_in(&self) {
-        self.send(Cmd::CancelSignIn);
+    /// Signs in with a session that was made for this app; how that went
+    /// is in the state a moment later.
+    pub fn use_session(&self, cookie: String) -> Result<(), String> {
+        self.ask(|r| Cmd::Session(cookie, r))
     }
     pub fn sign_out(&self) {
         self.send(Cmd::SignOut);
@@ -212,6 +211,35 @@ impl reel_director::tools::Engine for Engine {
     fn capture(&self, time: f32, size: [u32; 2], probe: &str) -> Result<(Vec<u8>, Value), String> {
         self.ask(|r| Cmd::Capture(time, size, probe.into(), r))
     }
+    fn sheet(&self, times: &[f32], size: [u32; 2], probe: &str) -> Result<(Vec<u8>, Vec<Value>), String> {
+        if let [t] = times {
+            return self.ask(|r| Cmd::Capture(*t, size, probe.into(), r)).map(|(p, v)| (p, vec![v]));
+        }
+        let (mut frames, mut seen) = (Vec::new(), Vec::new());
+        for t in times {
+            let (png, v) = self.ask(|r| Cmd::Capture(*t, size, probe.into(), r))?;
+            frames.push(image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgb8());
+            seen.push(v);
+        }
+        Ok((sheet(&frames)?, seen))
+    }
+}
+
+/// Frames side by side in reading order, as a PNG.
+fn sheet(frames: &[image::RgbImage]) -> Result<Vec<u8>, String> {
+    const GAP: u32 = 6;
+    let (w, h) = frames.first().map(|f| f.dimensions()).ok_or("no frames")?;
+    let n = frames.len() as u32;
+    // As close to a square as it gets: models look at squares.
+    let cols = (1..=n).min_by_key(|c| (c * (w + GAP)).max(n.div_ceil(*c) * (h + GAP))).unwrap();
+    let mut out = image::RgbImage::from_pixel(cols * (w + GAP) - GAP, n.div_ceil(cols) * (h + GAP) - GAP, image::Rgb([255, 255, 255]));
+    for (i, f) in frames.iter().enumerate() {
+        let i = i as u32;
+        image::imageops::replace(&mut out, f, ((i % cols) * (w + GAP)) as i64, ((i / cols) * (h + GAP)) as i64);
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    out.write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(png.into_inner())
 }
 
 /// Rustudio plays with Studio's own content (default faces, sounds, sky,
@@ -414,11 +442,12 @@ fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>, view: Arc<Mut
                     put(&|s| s.phase = "idle".into());
                 }
             }
-            Some(Cmd::SignIn) => stage.game.account.browser_sign_in(),
-            Some(Cmd::CancelSignIn) => {
-                if let Some(q) = &stage.game.account.quick {
-                    q.cancel();
-                }
+            Some(Cmd::Session(cookie, r)) => {
+                let a = &mut stage.game.account;
+                a.add_error = None;
+                a.cookie_input = cookie;
+                a.add_account();
+                let _ = r.send(Ok(()));
             }
             Some(Cmd::SignOut) => stage.game.account.sign_out(),
             None => {}
@@ -504,8 +533,7 @@ fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>, view: Arc<Mut
                     SessionState::SignedIn(n) => n.clone(),
                     _ => String::new(),
                 },
-                code: a.quick.as_ref().and_then(|q| q.code.lock().unwrap().clone()).unwrap_or_default(),
-                note: a.add_error.clone().or_else(|| a.quick.as_ref().map(|q| q.note.lock().unwrap().clone())).unwrap_or_default(),
+                note: a.add_error.clone().unwrap_or_default(),
             }
         };
         let playing = stage.game.is_playing();

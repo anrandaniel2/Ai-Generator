@@ -316,6 +316,13 @@ for _, s in scenes do
 end
 
 local function sounds(scene, t, playing)
+	-- somebody speaks: long sounds make room (as in `Sfx::talk`)
+	local talk = 0
+	for _, c in scene and scene.sfx or {} do
+		if c.voice then
+			talk = math.max(talk, math.clamp(math.min((t - c.t0 + 0.3) / 0.3, (c.t1 - 0.3 - t) / 0.4), 0, 1))
+		end
+	end
 	for _, s in scenes do
 		for _, c in s.sfx do
 			local on = playing and s == scene and t >= c.t0 and t < c.t1
@@ -329,7 +336,8 @@ local function sounds(scene, t, playing)
 			end
 			if c.on then
 				-- music leaves with the scene, not with a click
-				c.sound.Volume = c.vol * math.clamp((c.t1 - t) / 0.6, 0, 1)
+				local low = if not c.voice and c.t1 - c.t0 > 5 then 1 - 0.6 * talk else 1
+				c.sound.Volume = c.vol * low * math.clamp((c.t1 - t) / 0.6, 0, 1)
 			end
 		end
 	end

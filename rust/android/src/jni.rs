@@ -4,12 +4,13 @@
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use egui_wgpu::wgpu;
-use jni_sys::{jbyteArray, jclass, jint, jobject, JNIEnv};
+use jni_sys::{jbyteArray, jclass, jint, jmethodID, jobject, jvalue, JNIEnv, JavaVM, JNI_EDETACHED, JNI_VERSION_1_6};
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{AndroidDisplayHandle, DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, WindowHandle};
+use reel_director::phone::Phone;
 use reel_stage::Engine;
 use serde_json::{json, Value};
 
@@ -60,8 +61,62 @@ unsafe fn answer(env: *mut JNIEnv, f: impl FnOnce() -> Result<Value, String>) ->
     write(env, v.to_string().as_bytes())
 }
 
+/// Kotlin's `Native.shell`: Shizuku only speaks to Java.
+struct Shell {
+    vm: *mut JavaVM,
+    class: jclass,
+    method: jmethodID,
+}
+// (a VM, a global reference and a method are for every thread)
+unsafe impl Send for Shell {}
+unsafe impl Sync for Shell {}
+
+impl Shell {
+    unsafe fn new(env: *mut JNIEnv, vm: *mut JavaVM, native: jclass) -> Option<Arc<dyn Phone>> {
+        let method = (**env).GetStaticMethodID.unwrap()(env, native, c"shell".as_ptr(), c"([BI)[B".as_ptr());
+        if method.is_null() {
+            (**env).ExceptionClear.unwrap()(env);
+            return None;
+        }
+        Some(Arc::new(Shell { vm, class: (**env).NewGlobalRef.unwrap()(env, native), method }))
+    }
+}
+
+impl Phone for Shell {
+    fn shell(&self, command: &str, seconds: u64) -> Result<Value, String> {
+        unsafe {
+            let mut env = std::ptr::null_mut::<c_void>();
+            let ours = (**self.vm).GetEnv.unwrap()(self.vm, &mut env, JNI_VERSION_1_6) == JNI_EDETACHED;
+            if ours && (**self.vm).AttachCurrentThread.unwrap()(self.vm, &mut env, std::ptr::null_mut()) != 0 {
+                return Err("the phone can't be asked right now".into());
+            }
+            let env = env.cast::<JNIEnv>();
+            let text = write(env, command.as_bytes());
+            let with = [jvalue { l: text }, jvalue { i: seconds as jint }];
+            let r = (**env).CallStaticObjectMethodA.unwrap()(env, self.class, self.method, with.as_ptr());
+            let failed = (**env).ExceptionCheck.unwrap()(env) != 0;
+            if failed {
+                (**env).ExceptionClear.unwrap()(env);
+            }
+            let answer = if failed { vec![] } else { read(env, r) };
+            (**env).DeleteLocalRef.unwrap()(env, text);
+            if !failed {
+                (**env).DeleteLocalRef.unwrap()(env, r);
+            }
+            if ours {
+                (**self.vm).DetachCurrentThread.unwrap()(self.vm);
+            }
+            let v: Value = serde_json::from_slice(&answer).map_err(|_| "the command could not be run")?;
+            match v["error"].as_str() {
+                Some(e) => Err(e.into()),
+                None => Ok(v),
+            }
+        }
+    }
+}
+
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_github_anrandaniel2_robloxcreator_Native_start(env: *mut JNIEnv, _: jclass, activity: jobject, files: jbyteArray, cache: jbyteArray, resources: jbyteArray) -> jbyteArray {
+pub unsafe extern "C" fn Java_io_github_anrandaniel2_robloxcreator_Native_start(env: *mut JNIEnv, native: jclass, activity: jobject, files: jbyteArray, cache: jbyteArray, resources: jbyteArray) -> jbyteArray {
     let path = |a| PathBuf::from(String::from_utf8_lossy(&read(env, a)).into_owned());
     let (files, cache, resources) = (path(files), path(cache), path(resources));
     let mut vm = std::ptr::null_mut();
@@ -76,7 +131,8 @@ pub unsafe extern "C" fn Java_io_github_anrandaniel2_robloxcreator_Native_start(
         let global = (**env).NewGlobalRef.unwrap()(env, activity);
         ndk_context::initialize_android_context(vm.cast(), global.cast());
         rustudio_core::diagnostics::init();
-        catch_unwind(|| App::start(files, cache)).unwrap_or_else(|_| Err("the app's engine crashed at the start".into()))
+        let phone = Shell::new(env, vm, native);
+        catch_unwind(AssertUnwindSafe(|| App::start(files, cache, phone))).unwrap_or_else(|_| Err("the app's engine crashed at the start".into()))
     });
     answer(env, || r.as_ref().map(|_| Value::Null).map_err(Clone::clone))
 }

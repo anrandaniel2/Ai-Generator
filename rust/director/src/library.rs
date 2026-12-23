@@ -60,7 +60,7 @@ pub struct AnimationEntry {
     pub categories: Vec<String>,
     pub keywords: Vec<String>,
     /// Which file it came from: `emote`, `animation pack`, `default script`,
-    /// `creator store`, `file`.
+    /// `creator store`, `file`, `made` (by the director).
     pub source: String,
     /// The catalog item wrapping it (an emote's own ID), 0 when none.
     pub item_id: u64,
@@ -89,7 +89,7 @@ impl AnimationEntry {
         if self.source == "emote" && !self.categories.iter().any(|c| c == "emotes") {
             self.categories.push("emotes".into());
         }
-        if self.source == "file" {
+        if (self.source == "file" || self.source == "made") && !self.categories.iter().any(|c| c == "custom") {
             self.categories.push("custom".into());
         }
     }
@@ -185,6 +185,10 @@ impl Library {
     pub fn merge(&mut self, mut e: AnimationEntry) {
         if e.categories.is_empty() {
             e.categorise();
+        }
+        // Made again under the same name, it takes the place of the old one.
+        if e.source == "made" {
+            self.entries.retain(|o| o.source != "made" || o.id == e.id || o.name != e.name || o.info.rigs != e.info.rigs);
         }
         match self.entries.iter_mut().find(|o| o.id == e.id) {
             Some(old) => {

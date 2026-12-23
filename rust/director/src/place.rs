@@ -316,6 +316,8 @@ pub fn preview(e: &AnimationEntry, rig: Rig, speed: f32, looped: bool, avatar: O
         rig,
         avatar: avatar.unwrap_or(Avatar::Outfit { shirt: 607785314, pants: 398633812, face: 0, hair: vec![], hats: vec![607702162], skin: [234, 184, 146] }),
         scale: 1.0,
+        voice: String::new(),
+        pitch: 1.0,
     };
     dom.insert(reel, text("Cast", json!([figure(&who.id, 0, &who)]).to_string()));
     let idle = default_id("idle", rig);

@@ -12,9 +12,12 @@ use reel_director::{
     mcp,
     model::{Avatar, Project, Rig},
     net::{Assets, Http, Web},
-    place, roblox, sets,
+    phone::Phone,
+    place, roblox, sets, signin,
     tools::{adopt_animations, Permissions, Studio},
-    validate, view,
+    tunes, validate, view,
+    voice::{self, Voices},
+    web::{self, Browser, Search},
 };
 use reel_stage::{engine, mix, Engine, EngineAssets};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -37,12 +40,14 @@ struct Settings {
     permissions: Permissions,
     /// A Rustudio editor's MCP server, when the user runs one.
     mcp_url: String,
+    /// One of `web::SERVICES`; empty for the free search engines.
+    search: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         let c = agent::Config::default();
-        Settings { provider: agent::PROVIDERS[0].0.into(), providers: vec![], model: c.model, vision: c.vision, helpers: Hands::default(), look: Look::default(), permissions: Permissions::default(), mcp_url: String::new() }
+        Settings { provider: agent::PROVIDERS[0].0.into(), providers: vec![], model: c.model, vision: c.vision, helpers: Hands::default(), look: Look::default(), permissions: Permissions::default(), mcp_url: String::new(), search: String::new() }
     }
 }
 
@@ -234,6 +239,105 @@ impl Live {
     }
 }
 
+/// A sign-in under way, kept in a file: the Roblox app, where it is
+/// confirmed, may push this one out of memory.
+#[derive(Clone, Serialize, Deserialize)]
+struct Kept {
+    pending: signin::Pending,
+    /// Seconds since 1970.
+    began: u64,
+    /// Once confirmed, until Rustudio has taken it over.
+    session: Option<String>,
+}
+
+#[derive(Default)]
+struct Signing {
+    /// Counts up when a sign-in begins or is given up, which ends the one before.
+    turn: u64,
+    code: String,
+    note: String,
+}
+
+fn seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Codes work for about five minutes.
+const CODE_LASTS: u64 = 600;
+
+/// Follows a code until there is a session, and hands that to Rustudio.
+fn follow(http: &dyn Http, engine: &Engine, file: &Path, sign: &Mutex<Signing>, turn: u64, mut kept: Kept) {
+    let mine = || lock(sign).turn == turn;
+    let rest = |s: u64| {
+        for _ in 0..s * 4 {
+            if mine() {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+    };
+    // (under the lock, so a sign-in begun meanwhile keeps its own file)
+    let say = |code: &str, note: &str| {
+        let mut s = lock(sign);
+        if s.turn == turn {
+            (s.code, s.note) = (code.into(), note.into());
+            if code.is_empty() {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+    };
+    let code = kept.pending.code.clone();
+    while kept.session.is_none() {
+        if !mine() {
+            return;
+        }
+        match signin::look(http, &kept.pending) {
+            Ok(signin::Step::Waiting) => say(&code, ""),
+            Ok(signin::Step::Linked(who)) => say(&code, &if who.is_empty() { "Now confirm it in Roblox.".to_string() } else { format!("Now confirm it in Roblox as {who}.") }),
+            Ok(signin::Step::Session(s)) => {
+                kept.session = Some(s);
+                if mine() {
+                    let _ = save(file, &serde_json::to_vec(&kept).unwrap());
+                }
+            }
+            Ok(signin::Step::Ended(why)) => return say("", &why),
+            Err(e) if seconds() > kept.began + CODE_LASTS => return say("", &format!("Roblox can't be reached: {e}")),
+            Err(_) => say(&code, "Waiting for the connection to Roblox"),
+        }
+        if kept.session.is_none() {
+            rest(2);
+        }
+    }
+    let session = kept.session.unwrap_or_default();
+    let mut why = String::new();
+    for wait in [0, 3, 6, 12, 20] {
+        rest(wait);
+        say(&code, "Confirmed. Signing in");
+        while ["starting", "installing"].contains(&engine.state().phase.as_str()) && mine() {
+            rest(1);
+        }
+        if !mine() {
+            return;
+        }
+        if let Err(e) = engine.use_session(session.clone()) {
+            why = e;
+            continue;
+        }
+        why = "Roblox didn't answer".into();
+        for _ in 0..60 {
+            rest(1);
+            let a = engine.state().account;
+            if a.signed_in {
+                return say("", "");
+            }
+            if !a.note.is_empty() {
+                why = a.note;
+                break;
+            }
+        }
+    }
+    say("", &why);
+}
+
 /// The scene and thing a tool is about, for the camera to go there.
 fn subject(tool: &str, args: &Value) -> Option<(String, String)> {
     let scene = args["scene"].as_str().unwrap_or("").to_string();
@@ -243,7 +347,7 @@ fn subject(tool: &str, args: &Value) -> Option<(String, String)> {
         "create_character" => (compile::LINEUP.into(), of("character", "id")),
         "build_object" | "edit_object" => (scene, of("object", "id")),
         "place_character" | "move_character" | "apply_animation" => (scene, of("character", "character")),
-        "edit_place" | "add_camera" | "add_line" | "add_sound" | "add_effect" | "capture_preview" => (scene, String::new()),
+        "edit_place" | "edit_set_part" | "add_camera" | "add_line" | "add_sound" | "add_effect" | "capture_preview" => (scene, String::new()),
         _ => return None,
     })
 }
@@ -266,6 +370,9 @@ pub struct App {
     settings: Mutex<Settings>,
     run: Arc<Run>,
     live: Arc<Live>,
+    sign: Arc<Mutex<Signing>>,
+    /// The phone's shell, for when the user lets the director use it.
+    phone: Option<Arc<dyn Phone>>,
     /// What the user changed: before and after, newest last.
     done: Mutex<Vec<(Project, Project)>>,
     undone: Mutex<Vec<(Project, Project)>>,
@@ -338,7 +445,9 @@ fn timeline(p: &Project, l: &Library) -> Value {
     let c = compile::compile(p, l);
     let r = validate::check(p, l);
     let names: serde_json::Map<String, Value> = c.clips.iter().filter_map(|id| Some((id.to_string(), p.animation(*id).or_else(|| l.get(*id))?.name.clone().into()))).collect();
-    json!({ "names": names, "scenes": c.scenes, "length": p.duration(), "problems": r.problems, "notes": r.notes })
+    // Lines that somebody has a voice for but that aren't recorded as they are.
+    let unspoken: usize = p.scenes.iter().flat_map(|s| &s.dialogue).filter(|d| p.take(d).is_some() && p.recording(d).is_none()).count();
+    json!({ "unspoken": unspoken, "names": names, "scenes": c.scenes, "length": p.duration(), "problems": r.problems, "notes": r.notes })
 }
 
 impl App {
@@ -354,7 +463,8 @@ impl App {
                 library.collections = own.collections;
             }
         }
-        let settings = std::fs::read(dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut settings: Settings = std::fs::read(dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        settings.permissions.complete();
         let app = App {
             dir,
             cache,
@@ -367,6 +477,8 @@ impl App {
             settings: Mutex::new(settings),
             run: Default::default(),
             live: Default::default(),
+            sign: Default::default(),
+            phone: None,
             done: Default::default(),
             undone: Default::default(),
         };
@@ -378,12 +490,32 @@ impl App {
             let project = serde_json::from_str(DEMO).map_err(|e| e.to_string())?;
             save_project(&app.dir, &Open { id: "the-empty-seat".into(), project })?;
         }
+        // A sign-in that was under way when the app was stopped goes on.
+        if let Some(kept) = std::fs::read(app.dir.join("signin.json")).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()).filter(|k| seconds() < k.began + CODE_LASTS) {
+            let _ = app.sign_in(kept);
+        }
         Ok(app)
     }
 
-    pub fn start(dir: PathBuf, cache: PathBuf) -> Result<App, String> {
+    fn sign_in(&self, kept: Kept) -> Result<(), String> {
+        let engine = self.engine()?.clone();
+        let file = self.dir.join("signin.json");
+        save(&file, &serde_json::to_vec(&kept).unwrap())?;
+        let turn = {
+            let mut s = lock(&self.sign);
+            *s = Signing { turn: s.turn + 1, code: kept.pending.code.clone(), note: String::new() };
+            s.turn
+        };
+        let (http, sign) = (self.http.clone(), self.sign.clone());
+        std::thread::Builder::new().name("reel-sign-in".into()).spawn(move || follow(&*http, &engine, &file, &sign, turn, kept)).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn start(dir: PathBuf, cache: PathBuf, phone: Option<Arc<dyn Phone>>) -> Result<App, String> {
         let engine = Engine::start(engine::Options { scratch: cache.join("reel"), account: true, size: [1280, 720] });
-        App::new(dir, cache, Arc::new(Web::default()), Arc::new(EngineAssets), Some(engine))
+        let mut app = App::new(dir, cache, Arc::new(Web::default()), Arc::new(EngineAssets), Some(engine))?;
+        app.phone = phone;
+        Ok(app)
     }
 
     fn folder(&self, id: &str) -> Result<PathBuf, String> {
@@ -473,11 +605,22 @@ impl App {
     }
 
     /// A studio on the open project; what it changes comes back with `keep`.
-    fn studio(&self) -> Result<Studio, String> {
+    /// `keys` holds the user's keys: `nvidia` also speaks the lines.
+    fn studio(&self, keys: &Value) -> Result<Studio, String> {
         let (id, project) = self.with(|o| Ok((o.id.clone(), o.project.clone())))?;
         let mut st = Studio::new(project, lock(&self.library).clone(), self.folder(&id)?, self.http.clone(), self.assets.clone());
         st.engine = self.engine.clone().map(|e| Arc::new(e) as Arc<dyn reel_director::tools::Engine>);
+        // (animations made for one film are there for the next)
+        st.clips = self.dir.join("clips");
+        st.voices = self.voices(keys);
+        let service = lock(&self.settings).search.clone();
+        st.browser = Arc::new(Browser::new(self.http.clone(), Search { key: keys[format!("search:{service}")].as_str().unwrap_or("").trim().into(), service }));
         Ok(st)
+    }
+
+    fn voices(&self, keys: &Value) -> Option<Arc<Voices>> {
+        let key = keys["nvidia"].as_str().unwrap_or("").trim();
+        (!key.is_empty()).then(|| Arc::new(Voices::new(self.http.clone(), key)))
     }
 
     fn keep(&self, base: &Project, st: Studio) -> Result<(), String> {
@@ -501,9 +644,14 @@ impl App {
                 json!({
                     "engine": self.engine.as_ref().map(|e| {
                         let mut v = json!(e.state());
-                        // Roblox's app opens this at its own page for the code.
-                        if let Some(code) = v["account"]["code"].as_str().filter(|c| !c.is_empty()) {
-                            v["account"]["link"] = format!("roblox://navigation/crossdevice?code={code}").into();
+                        let s = lock(&self.sign);
+                        if !s.code.is_empty() {
+                            v["account"]["code"] = s.code.clone().into();
+                            // Roblox's app opens this at its own page for the code.
+                            v["account"]["link"] = format!("roblox://navigation/crossdevice?code={}", s.code).into();
+                        }
+                        if !s.code.is_empty() || !s.note.is_empty() {
+                            v["account"]["note"] = s.note.clone().into();
                         }
                         v
                     }),
@@ -597,7 +745,7 @@ impl App {
             }
             // The same checked tools the director has.
             "tool" => {
-                let mut st = self.studio()?;
+                let mut st = self.studio(&a["keys"])?;
                 let base = st.project.clone();
                 // The user's own tap is the permission.
                 st.permissions.0.values_mut().for_each(|p| *p = reel_director::tools::Permission::Allow);
@@ -607,7 +755,7 @@ impl App {
             }
             "project.import" => {
                 let bytes = std::fs::read(text(a, "path")?).map_err(|e| e.to_string())?;
-                let mut st = self.studio()?;
+                let mut st = self.studio(&Value::Null)?;
                 let base = st.project.clone();
                 let name = text(a, "name")?;
                 let stem = name.rsplit_once('.').map_or(name, |n| n.0);
@@ -636,7 +784,34 @@ impl App {
                 "effects": compile::EFFECTS, "moods": compile::MOODS, "transitions": compile::TRANSITIONS,
                 "categories": CATEGORIES.iter().map(|c| c.0).collect::<Vec<_>>(),
                 "sounds": lock(&self.library).sounds, "wardrobe": lock(&self.library).wardrobe,
+                "tunes": tunes::count(), "tones": voice::TONES,
+                "searches": web::SERVICES.iter().map(|s| json!({ "id": s.0, "name": s.1 })).collect::<Vec<_>>(),
             }),
+            "sounds" => json!(tunes::search(a["text"].as_str().unwrap_or(""), a["kind"].as_str().unwrap_or(""), 0.0, 0.0, 40)),
+            // A sound's file, to listen to it before it is chosen.
+            "sounds.file" => {
+                let key = text(a, "key")?;
+                let dir = self.cache.join("heard");
+                match tunes::get(key) {
+                    Some(t) => {
+                        t.fetch(&*self.http, &dir)?;
+                        t.file(&dir).to_string_lossy().into()
+                    }
+                    None => {
+                        let file = dir.join(format!("{}.wav", slug(key)));
+                        save(&file, &reel_director::sfx::wav(key).ok_or_else(|| format!("no sound called '{key}'"))?)?;
+                        file.to_string_lossy().into()
+                    }
+                }
+            }
+            "voices" => self.voices(&a["keys"]).ok_or("Add your NVIDIA API key in Settings first: its text to speech uses the same one.")?.list(a["language"].as_str().unwrap_or(""))?,
+            // One voice saying something, as a file.
+            "voices.try" => {
+                let take = voice::Take { voice: text(a, "voice")?.into(), tone: a["tone"].as_str().unwrap_or("").into(), pitch: a["pitch"].as_f64().unwrap_or(1.0) as f32, text: text(a, "text")?.into() };
+                let dir = self.cache.join("heard");
+                self.voices(&a["keys"]).ok_or("Add your NVIDIA API key in Settings first: its text to speech uses the same one.")?.record(&dir, &take)?;
+                dir.join("voices").join(format!("{}.wav", take.id())).to_string_lossy().into()
+            }
 
             // The animation library
             "library.search" => {
@@ -840,11 +1015,14 @@ impl App {
                 Value::Null
             }
             "sign_in" => {
-                self.engine()?.sign_in();
+                self.engine()?;
+                self.sign_in(Kept { pending: signin::begin(&*self.http)?, began: seconds(), session: None })?;
                 Value::Null
             }
             "sign_in.cancel" => {
-                self.engine()?.cancel_sign_in();
+                let mut s = lock(&self.sign);
+                *s = Signing { turn: s.turn + 1, ..Default::default() };
+                let _ = std::fs::remove_file(self.dir.join("signin.json"));
                 Value::Null
             }
             "sign_out" => {
@@ -864,7 +1042,9 @@ impl App {
                 if !b.compiled.problems.is_empty() {
                     return Err(b.compiled.problems.join("\n"));
                 }
-                let (sound, lost) = mix::mix(&b.compiled, mix::fetch);
+                let missing = reel_stage::supply(&b.compiled, &dir);
+                let (sound, mut lost) = mix::mix(&b.compiled, mix::fetch);
+                lost.extend(missing);
                 let pcm = self.cache.join("export.pcm");
                 save(&pcm, &mix::pcm(&sound))?;
                 self.live_off()?.export_start(b.bytes, size, fps)?;
@@ -878,7 +1058,7 @@ impl App {
 
             // The director
             "direct" => {
-                self.direct(text(a, "story")?, &a["keys"], a["mcp_token"].as_str().unwrap_or(""))?;
+                self.direct(text(a, "story")?, &a["keys"], a["mcp_token"].as_str().unwrap_or(""), a["phone"] == true)?;
                 Value::Null
             }
             "helper.stop" => {
@@ -907,7 +1087,8 @@ impl App {
                 json!({ "settings": *s, "services": s.services() })
             }
             "settings.put" => {
-                let s: Settings = arg(a, "settings")?;
+                let mut s: Settings = arg(a, "settings")?;
+                s.permissions.complete();
                 for p in &s.providers {
                     if p.name.trim().is_empty() || p.id.is_empty() || agent::PROVIDERS.iter().any(|q| q.0 == p.id) {
                         return Err("a provider needs a name of its own".into());
@@ -924,8 +1105,9 @@ impl App {
         })
     }
 
-    fn direct(&self, story: &str, keys: &Value, mcp_token: &str) -> Result<(), String> {
-        let mut st = self.studio()?;
+    fn direct(&self, story: &str, keys: &Value, mcp_token: &str, phone: bool) -> Result<(), String> {
+        let mut st = self.studio(keys)?;
+        st.phone = self.phone.clone().filter(|_| phone);
         let s = lock(&self.settings).clone();
         let mut cfg = s.config(&s.provider, &s.model, keys)?;
         if s.helpers.on {
@@ -1080,7 +1262,7 @@ mod tests {
                 1 => call("run_luau", json!({ "code": "return 1" })),
                 _ => call("finish", json!({})),
             };
-            Ok(Response { status: 200, body: v.to_string().into_bytes() })
+            Ok(Response { status: 200, body: v.to_string().into_bytes(), ..Default::default() })
         }
     }
     impl Assets for Fake {

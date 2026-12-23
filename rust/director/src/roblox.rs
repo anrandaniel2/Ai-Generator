@@ -9,14 +9,8 @@ use serde_json::Value;
 use crate::{
     clip::{self, Found},
     library::{Access, AnimationEntry, Library},
-    net::{Assets, Http},
+    net::{encode, Assets, Http},
 };
-
-fn encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
-        .collect()
-}
 
 /// GET with a short back-off when Roblox asks to slow down.
 fn get(http: &dyn Http, url: &str) -> Result<Value, String> {
@@ -195,6 +189,29 @@ pub fn discover(http: &dyn Http, assets: &dyn Assets, lib: &mut Library, text: &
         }
     }
     Ok(ids)
+}
+
+/// Free audio on the Creator Store: id, title, artist and length of each.
+pub fn search_audio(http: &dyn Http, text: &str, limit: usize) -> Result<Vec<Value>, String> {
+    const API: &str = "https://apis.roblox.com/toolbox-service/v1";
+    let v = get(http, &format!("{API}/marketplace/3?limit={}&keyword={}", limit.clamp(1, 30), encode(text)))?;
+    let ids: Vec<String> = v["data"].as_array().into_iter().flatten().filter_map(|d| d["id"].as_u64()).map(|i| i.to_string()).collect();
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let v = get(http, &format!("{API}/items/details?assetIds={}", ids.join(",")))?;
+    Ok(v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let a = &d["asset"];
+            Some(serde_json::json!({
+                "sound": format!("asset:{}", a["id"].as_u64()?), "title": a["name"], "seconds": a["duration"],
+                "kind": a["audioDetails"]["audioType"], "artist": a["audioDetails"]["artist"], "genre": a["audioDetails"]["musicGenre"], "creator": d["creator"]["name"]
+            }))
+        })
+        .collect())
 }
 
 /// Animations inside a user's own .rbxm/.rbxmx/.rbxl/.rbxlx file. Local clips

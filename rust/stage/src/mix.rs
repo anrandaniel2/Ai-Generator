@@ -1,18 +1,19 @@
 //! The film's soundtrack, mixed from its cues without playing it.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use reel_director::compile::Compiled;
+use reel_director::compile::{Compiled, Reel, Sfx, DUCK};
 use rodio::Source;
 
 pub const RATE: u32 = 48000;
 
-/// Decoded sound: interleaved stereo at `RATE`.
-fn decode(bytes: Vec<u8>) -> Result<Vec<f32>, String> {
+/// Decoded sound: interleaved stereo at `RATE`, no more than `seconds` of it
+/// (a whole song takes a lot of memory).
+fn decode(bytes: Vec<u8>, seconds: f32) -> Result<Vec<f32>, String> {
     let d = rodio::Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let (ch, rate) = (d.channels().get() as usize, d.sample_rate().get() as f64);
-    let raw: Vec<f32> = d.collect();
+    let raw: Vec<f32> = d.take((seconds as f64 * rate) as usize * ch + ch * 2).collect();
     let frames = raw.len() / ch;
     let at = |i: usize, c: usize| if i < frames { raw[i * ch + c.min(ch - 1)] } else { 0.0 };
     let n = (frames as f64 * RATE as f64 / rate) as usize;
@@ -31,18 +32,24 @@ fn decode(bytes: Vec<u8>) -> Result<Vec<f32>, String> {
 pub fn mix(film: &Compiled, fetch: impl Fn(&str) -> Result<Vec<u8>, String>) -> (Vec<f32>, Vec<String>) {
     let length = film.scenes.iter().map(|s| s.t0 + s.dur).fold(0.0, f32::max);
     let mut out = vec![0f32; (length * RATE as f32) as usize * 2];
-    let mut sounds: HashMap<&str, Option<Vec<f32>>> = HashMap::new();
     let mut lost = Vec::new();
+    // One sound after another, so only one is in memory.
+    let mut uses: BTreeMap<&str, Vec<(&Reel, &Sfx)>> = BTreeMap::new();
     for s in &film.scenes {
-        for c in &s.sfx {
-            let sound = sounds.entry(c.id.as_str()).or_insert_with(|| match fetch(&c.id).and_then(decode) {
-                Ok(v) if !v.is_empty() => Some(v),
-                r => {
-                    lost.push(format!("{}: {}", c.id, r.err().unwrap_or_else(|| "empty".into())));
-                    None
-                }
-            });
-            let Some(sound) = sound else { continue };
+        s.sfx.iter().for_each(|c| uses.entry(c.id.as_str()).or_default().push((s, c)));
+    }
+    for (id, uses) in uses {
+        let need = uses.iter().map(|(_, c)| c.t1 - c.t0).fold(0.0, f32::max);
+        let sound = match fetch(id).and_then(|b| decode(b, need)) {
+            Ok(v) if !v.is_empty() => v,
+            r => {
+                lost.push(format!("{id}: {}", r.err().unwrap_or_else(|| "empty".into())));
+                continue;
+            }
+        };
+        for (s, c) in uses {
+            let voices: Vec<&Sfx> = if !c.voice && c.t1 - c.t0 > 5.0 { s.sfx.iter().filter(|v| v.voice).collect() } else { vec![] };
+            let mut low = 1.0;
             let from = ((s.t0 + c.t0) * RATE as f32) as usize;
             let n = ((c.t1 - c.t0).max(0.0) * RATE as f32) as usize;
             for i in 0..n {
@@ -52,9 +59,13 @@ pub fn mix(film: &Compiled, fetch: impl Fn(&str) -> Result<Vec<u8>, String>) -> 
                 }
                 // The same way out as in `reel_client.luau`.
                 let fade = ((n - i) as f32 / (0.6 * RATE as f32)).min(1.0);
+                if i % 64 == 0 && !voices.is_empty() {
+                    let t = c.t0 + i as f32 / RATE as f32;
+                    low = 1.0 - DUCK * voices.iter().map(|v| v.talk(t)).fold(0.0, f32::max);
+                }
                 for ch in 0..2 {
                     if let Some(o) = out.get_mut((from + i) * 2 + ch) {
-                        *o += sound[(j + ch) % sound.len()] * c.vol * fade;
+                        *o += sound[(j + ch) % sound.len()] * c.vol * fade * low;
                     }
                 }
             }
@@ -99,11 +110,11 @@ pub fn fetch(uri: &str) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reel_director::{compile::{Reel, Sfx}, sfx};
+    use reel_director::sfx;
 
     #[test]
     fn cues_land_where_they_belong() {
-        let cue = |id: &str, t0, t1, looped| Sfx { id: id.into(), t0, t1, vol: 0.5, looped };
+        let cue = |id: &str, t0, t1, looped| Sfx { id: id.into(), t0, t1, vol: 0.5, looped, voice: false };
         let scene = |t0, sfx| Reel {
             id: "a".into(), title: "".into(), set: "".into(), outdoors: false, clock: 12.0, mood: "".into(), t0, dur: 3.0,
             actors: vec![], cams: vec![], says: vec![], sfx, fx: vec![], enter: "cut".into(), exit: "cut".into(), cut: 0.0,
@@ -116,5 +127,11 @@ mod tests {
         assert_eq!(loud(0.0, 3.99), 0.0);
         assert!(loud(4.0, 4.3) > 0.1);
         assert_eq!(loud(5.51, 6.0), 0.0);
+        // a long sound steps back while somebody speaks
+        let talk = Sfx { voice: true, ..cue("v", 10.0, 13.0, false) };
+        let film = Compiled { scenes: vec![Reel { dur: 20.0, ..scene(0.0, vec![cue("a", 0.0, 20.0, true), talk]) }], ..Default::default() };
+        let (out, _) = mix(&film, |u| if u == "a" { Ok(sfx::wav("rain").unwrap()) } else { Ok(sfx::wav("chime").unwrap().iter().enumerate().map(|(i, b)| if i < 44 { *b } else { 0 }).collect()) });
+        let sum = |a: usize, b: usize| out[a * 96000..b * 96000].iter().map(|v| v * v).sum::<f32>().sqrt();
+        assert!(sum(11, 12) < 0.6 * sum(6, 7), "{} {}", sum(11, 12), sum(6, 7));
     }
 }
