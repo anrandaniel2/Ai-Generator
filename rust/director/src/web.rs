@@ -225,7 +225,9 @@ fn parse(engine: &str, html: &str) -> Vec<Hit> {
         }
         "bing" => {
             for block in html.split("<li class=\"b_algo\"").skip(1) {
-                let Some((url, _, title)) = between(block, "<h2", "</h2>").and_then(|h| links(h).into_iter().next()) else { continue };
+                // (computers get the link in the heading, phones the heading in the link)
+                let heading = between(block, "<h2", "</h2>").and_then(|h| links(h).into_iter().next());
+                let Some((url, _, title)) = heading.or_else(|| links(block).into_iter().find(|l| l.2.contains("<h2"))) else { continue };
                 // (Bing wraps addresses: u=a1 and the real one in base64)
                 let real = field(&url, "u").and_then(|u| {
                     use base64::Engine;
@@ -267,6 +269,23 @@ fn canonical(url: &str) -> String {
 
 fn host(url: &str) -> &str {
     url.split("://").nth(1).unwrap_or("").split(['/', '?', '#']).next().unwrap_or("")
+}
+
+/// Whether an engine's answer is about the question. Some give callers they
+/// take for machines a page about something else entirely.
+fn related(q: &str, hits: &[Hit]) -> bool {
+    const COMMON: &[&str] = &["how", "what", "who", "why", "when", "where", "which", "the", "and", "for", "are", "was", "does", "did", "with", "from", "that", "this", "best", "top", "site"];
+    let q = q.to_lowercase();
+    // (a word's start is enough: "stage" is in "staging" too)
+    let words: Vec<&str> = q.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| w.len() > 2 && !COMMON.contains(w)).map(|w| &w[..w.len().min(4)]).collect();
+    if words.is_empty() || !q.is_ascii() {
+        return true;
+    }
+    let good = hits.iter().filter(|h| {
+        let all = format!("{} {} {}", h.title, h.text, h.url).to_lowercase();
+        words.iter().any(|w| all.contains(w))
+    });
+    good.count() * 2 >= hits.len()
 }
 
 /// Their lists into one: what stands high in any of them first, three from
@@ -454,6 +473,7 @@ impl Browser {
         let mut until = Instant::now() + Duration::from_secs(28);
         while let Ok((i, hits)) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
             match hits {
+                Ok(h) if !h.is_empty() && !related(q, &h) => why.push(format!("{}: nothing to do with it", ENGINES[i])),
                 Ok(h) if !h.is_empty() => {
                     got[i] = h;
                     // The others get a moment more.
@@ -546,10 +566,17 @@ mod tests {
     #[test]
     fn engines_are_brought_together() {
         let b = Browser { guard: |_| Ok(()), ..Browser::new(Arc::new(Net), Search { service: "tavily".into(), key: "k".into() }) };
-        let r = b.search("bees", 8, "week", 0).unwrap();
+        let r = b.search("a b", 8, "week", 0).unwrap();
         let r = r["results"].as_array().unwrap();
         assert_eq!(r[0], json!({ "title": "A & B", "url": "https://a.org/x?b=1", "about": "About it" }));
         assert_eq!((r[1]["url"].as_str(), r[1]["about"].as_str(), r.len()), (Some("https://b.org/"), Some("Buzz"), 2));
+    }
+
+    #[test]
+    fn a_phone_page_and_a_decoy() {
+        let h = parse("bing", r#"<li class="b_algo" data-id iid=1><link rel="stylesheet" href="/x.css"/><div><a class="tilk" href="https://tire.ca/x"><div>tire.ca</div></a></div><div class="b_algoheader"><a href="https://tire.ca/x" h="ID"><h2>Tires</h2></a></div><div><p class="b_lineclamp3">Bikes</p></div></li>"#);
+        assert_eq!((h.len(), h[0].title.as_str(), h[0].url.as_str(), h[0].text.as_str()), (1, "Tires", "https://tire.ca/x", "Bikes"));
+        assert!(!related("how to stage a school play", &h) && related("bike shops", &h) && related("\u{5b66}\u{6821}", &h) && related("how to", &h));
     }
 
     #[test]

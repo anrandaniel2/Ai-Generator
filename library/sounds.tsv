@@ -6578,7 +6578,7 @@ win-jingle-winfretless-0	effect	3.78	3.2	36858	0	win-jingle/winfretless_0.ogg	Wi
 win-lose-voice-speech-letstryagain	effect	1.13	10.2	442706	3	win-lose-voice-speech/letstryagain.wav	WIn / Lose Voice Speech: letstryagain	ShiniHaize	
 win-lose-voice-speech-welldone	effect	1.11	10.8	435642	3	win-lose-voice-speech/welldone.wav	WIn / Lose Voice Speech: welldone	ShiniHaize	
 win-sound-effect	effect	4.45	8.4	785082	2	win-sound-effect/Win sound.wav	Win sound effect	Listener	
-wind	effect	6.64	18.1	59861	4	wind/wind/wind/Wind.ogg	Wind	IgnasD	
+wind-recorded	effect	6.64	18.1	59861	4	wind/wind/wind/Wind.ogg	Wind	IgnasD	
 wind-hit-time-morph-60009-qubodup-swosh-22	effect	0.32	1.2	56001	1	wind-hit-time-morph/qubodup-timehitwind/60009__qubodup__swosh_22.flac	Wind, hit, time morph: 60009 qubodup swosh 22	qubodup	
 wind-hit-time-morph-qubodup-megaswosh1	effect	0.53	3.1	93304	1	wind-hit-time-morph/qubodup-timehitwind/qubodup-megaswosh1.wav	Wind, hit, time morph: qubodup megaswosh1	qubodup	
 wind-hit-time-morph-qubodup-megaswosh2	effect	0.59	2.3	104216	1	wind-hit-time-morph/qubodup-timehitwind/qubodup-megaswosh2.wav	Wind, hit, time morph: qubodup megaswosh2	qubodup	
@@ -11114,7 +11114,7 @@ ragtime-jazz	music	111.89	1.0	4475590	75	ragtime-jazz/ragtime.mp3	Ragtime! Jazz	
 raiders-march-loop	music	62.44	-1.0	2543905	76	raiders-march/raiders_march_-_loop.ogg	raiders march loop	Bobjt	minor serious 129bpm
 raiders-march-with-tail	music	70.24	-1.0	2618118	76	raiders-march/raiders_march_-_with_tail.ogg	raiders march with tail	Bobjt	minor serious 129bpm
 railgun-rain	music	112.50	-2.8	2541606	77	railgun-rain/continuum.mid_-_railgun_rain_0.ogg	Railgun Rain	northivanastan	minor serious 81bpm
-rain	music	192.05	-4.4	7684256	20	Zoned/Rain.mp3	Rain	FreePD	minor dark serious 65bpm
+rain-recorded	music	192.05	-4.4	7684256	20	Zoned/Rain.mp3	Rain	FreePD	minor dark serious 65bpm
 rain-and-thunders	music	278.77	4.1	6770906	15	rain-and-thunders/Dark_Rainy_Night(ambience).ogg	rain and thunders	kindland	minor bright serious 92bpm
 rain-drops	music	177.61	1.5	7104260	67	rain-drops/rain_drops_2.mp3	Rain Drops	SpringySpringo	minor dark serious 129bpm
 rain-remastered	music	199.73	-3.0	7991469	20	Zoned/Rain - remastered.mp3	Rain - remastered	FreePD	minor dark serious 65bpm
