@@ -1,4 +1,4 @@
-package io.github.anrandaniel2.blockreel
+package io.github.anrandaniel2.robloxcreator
 
 import android.app.ActivityManager
 import android.content.Intent
@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
             // The screen stays on while something is being made or shown.
             val on = studio.exporting != null || studio.directing || studio.engine.optBoolean("playing")
             LaunchedEffect(on) { if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-            BlockReelTheme { App(studio) }
+            CreatorTheme { App(studio) }
         }
     }
 
@@ -124,7 +124,7 @@ fun App(s: Studio) {
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
             TopAppBar(
-                title = { Text(if (s.page == Page.Home) "BlockReel" else if (s.page == Page.Settings) "Settings" else s.project?.text("title") ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(if (s.page == Page.Home) "Roblox Creator" else if (s.page == Page.Settings) "Settings" else s.project?.text("title") ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     if (s.page != Page.Home) IconButton({ if (s.page == Page.Settings && s.project != null) s.page = Page.Story else s.home() }) { Icon(Icons.AutoMirrored.Default.ArrowBack, "Back") }
                 },
@@ -144,7 +144,7 @@ fun App(s: Studio) {
     ) { pad ->
         Box(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
             when {
-                s.fatal != null -> Notice("BlockReel couldn't start", s.fatal!!)
+                s.fatal != null -> Notice("Roblox Creator couldn't start", s.fatal!!)
                 !s.started -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
                 s.phase == "failed" -> Notice("The engine couldn't start", s.engine.text("error"))
                 else -> Column {

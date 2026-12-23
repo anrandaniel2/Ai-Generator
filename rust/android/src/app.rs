@@ -1,7 +1,7 @@
 //! Projects on disk, the user's library, director runs and the engine behind
 //! one function, `App::call`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -13,8 +13,8 @@ use reel_director::{
     model::{Avatar, Project, Rig},
     net::{Assets, Http, Web},
     place, roblox, sets,
-    tools::{Engine as _, Permissions, Studio},
-    validate,
+    tools::{adopt_animations, Permissions, Studio},
+    validate, view,
 };
 use reel_stage::{engine, mix, Engine, EngineAssets};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -26,9 +26,13 @@ const DEMO: &str = include_str!("../../../library/demo.json");
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
-    url: String,
+    /// The service the director's model runs on: one of `agent::PROVIDERS`
+    /// or of `providers`.
+    provider: String,
+    providers: Vec<Provider>,
     model: String,
     vision: bool,
+    helpers: Hands,
     permissions: Permissions,
     /// A Rustudio editor's MCP server, when the user runs one.
     mcp_url: String,
@@ -37,7 +41,47 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let c = agent::Config::default();
-        Settings { url: c.url, model: c.model, vision: c.vision, permissions: Permissions::default(), mcp_url: String::new() }
+        Settings { provider: agent::PROVIDERS[0].0.into(), providers: vec![], model: c.model, vision: c.vision, helpers: Hands::default(), permissions: Permissions::default(), mcp_url: String::new() }
+    }
+}
+
+/// A service the user added: anything with an OpenAI-style chat API.
+#[derive(Clone, Serialize, Deserialize)]
+struct Provider {
+    id: String,
+    name: String,
+    url: String,
+}
+
+/// The director's helpers.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Hands {
+    on: bool,
+    /// They may change the film, not only look things up.
+    act: bool,
+    at_once: usize,
+    /// Empty for the director's own.
+    provider: String,
+    model: String,
+}
+
+impl Default for Hands {
+    fn default() -> Self {
+        Hands { on: true, act: true, at_once: 3, provider: String::new(), model: String::new() }
+    }
+}
+
+impl Settings {
+    fn services(&self) -> Vec<Provider> {
+        agent::PROVIDERS.iter().map(|p| Provider { id: p.0.into(), name: p.1.into(), url: p.2.into() }).chain(self.providers.iter().cloned()).collect()
+    }
+
+    /// What an agent runs on. `keys` holds a key for each service.
+    fn config(&self, provider: &str, model: &str, keys: &Value) -> Result<agent::Config, String> {
+        let p = self.services().into_iter().find(|p| p.id == provider).ok_or_else(|| format!("the provider '{provider}' is gone; pick another in Settings"))?;
+        let key = keys[provider].as_str().unwrap_or("").trim().to_string();
+        Ok(agent::Config { service: p.name, url: p.url, key, model: model.into(), vision: self.vision, ..Default::default() })
     }
 }
 
@@ -54,6 +98,129 @@ struct Run {
     log: Mutex<Vec<Value>>,
     ask: Mutex<Ask>,
     answered: Condvar,
+    /// Helpers ask one after another.
+    asking: Mutex<()>,
+    helpers: Mutex<Vec<Helper>>,
+}
+
+/// A helper as its card shows it.
+#[derive(Clone, Serialize)]
+struct Helper {
+    id: u32,
+    title: String,
+    task: String,
+    model: String,
+    /// `running`, `done`, `failed` or `stopped`.
+    state: &'static str,
+    steps: usize,
+    /// What it is doing, then what it handed back.
+    now: String,
+    #[serde(skip)]
+    stop: bool,
+}
+
+impl Run {
+    fn goes_on(&self, agent: u32) -> bool {
+        !self.stop.load(Ordering::SeqCst) && !lock(&self.helpers).iter().any(|h| h.id == agent && h.stop)
+    }
+
+    fn hear(&self, agent: u32, e: &agent::Event) -> bool {
+        use agent::Event::*;
+        let mut line = json!(e);
+        line["agent"] = agent.into();
+        lock(&self.log).push(line);
+        let mut all = lock(&self.helpers);
+        if let Began { title, task, model } = e {
+            all.push(Helper { id: agent, title: title.clone(), task: task.clone(), model: model.clone(), state: "running", steps: 0, now: String::new(), stop: false });
+        }
+        if let Some(h) = all.iter_mut().find(|h| h.id == agent) {
+            match e {
+                Calls { tool, .. } => {
+                    h.steps += 1;
+                    h.now = tool.replace('_', " ");
+                }
+                Says { text } => h.now = text.clone(),
+                Waiting { why } => h.now = why.clone(),
+                Ended { ok, text } => {
+                    h.state = if h.stop { "stopped" } else if *ok { "done" } else { "failed" };
+                    h.now = text.clone();
+                }
+                _ => {}
+            }
+        }
+        drop(all);
+        self.goes_on(agent)
+    }
+}
+
+/// Keeps the film in the engine up with the project while the user watches
+/// it being made.
+#[derive(Default)]
+struct Live {
+    want: Mutex<Want>,
+    wake: Condvar,
+    /// Why the last change couldn't be shown.
+    note: Mutex<String>,
+    busy: AtomicBool,
+}
+
+#[derive(Default)]
+struct Want {
+    on: bool,
+    changed: bool,
+    /// What the director has just worked on: a scene and a thing in it.
+    attend: Option<(String, String)>,
+    /// To select once it is there.
+    select: Option<String>,
+}
+
+impl Live {
+    fn tell(&self, f: impl FnOnce(&mut Want)) {
+        let mut w = lock(&self.want);
+        f(&mut w);
+        w.changed = true;
+        self.wake.notify_all();
+    }
+
+    fn work(&self, engine: Engine, open: Arc<Mutex<Option<Open>>>, library: Arc<Mutex<Library>>, dir: PathBuf) {
+        loop {
+            let (attend, select) = {
+                let mut w = lock(&self.want);
+                while !w.on || !w.changed {
+                    w = self.wake.wait(w).unwrap_or_else(|e| e.into_inner());
+                }
+                w.changed = false;
+                (w.attend.take(), w.select.take())
+            };
+            let Some((id, project)) = lock(&open).as_ref().map(|o| (o.id.clone(), o.project.clone())) else { continue };
+            let lib = lock(&library).clone();
+            self.busy.store(true, Ordering::SeqCst);
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.show(&project, &lib, &dir.join("projects").join(id), false))).unwrap_or_else(|_| Err("the change couldn't be shown".into()));
+            self.busy.store(false, Ordering::SeqCst);
+            *lock(&self.note) = r.err().unwrap_or_default();
+            let mut v = lock(&engine.view);
+            if let Some((scene, id)) = attend {
+                v.attend(&scene, &id);
+            }
+            if let Some(id) = select {
+                v.select(&id);
+            }
+        }
+    }
+}
+
+/// The scene and thing a tool is about, for the camera to go there.
+fn subject(tool: &str, args: &Value) -> Option<(String, String)> {
+    let scene = args["scene"].as_str().unwrap_or("").to_string();
+    let of = |kind: &str, k: &str| args[k].as_str().map(|id| format!("{kind}:{id}")).unwrap_or_default();
+    Some(match tool {
+        "write_scene" => (args["id"].as_str()?.into(), String::new()),
+        "create_character" => (compile::LINEUP.into(), of("character", "id")),
+        "build_object" | "edit_object" => (scene, of("object", "id")),
+        "place_character" | "move_character" | "apply_animation" => (scene, of("character", "character")),
+        "edit_place" | "add_camera" | "add_line" | "add_sound" | "add_effect" | "capture_preview" => (scene, String::new()),
+        _ => return None,
+    })
 }
 
 #[derive(Default)]
@@ -73,6 +240,10 @@ pub struct App {
     open: Arc<Mutex<Option<Open>>>,
     settings: Mutex<Settings>,
     run: Arc<Run>,
+    live: Arc<Live>,
+    /// What the user changed: before and after, newest last.
+    done: Mutex<Vec<(Project, Project)>>,
+    undone: Mutex<Vec<(Project, Project)>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -152,7 +323,14 @@ impl App {
             open: Default::default(),
             settings: Mutex::new(settings),
             run: Default::default(),
+            live: Default::default(),
+            done: Default::default(),
+            undone: Default::default(),
         };
+        if let Some(engine) = app.engine.clone() {
+            let (live, open, library, dir) = (app.live.clone(), app.open.clone(), app.library.clone(), app.dir.clone());
+            std::thread::Builder::new().name("reel-live".into()).stack_size(8 << 20).spawn(move || live.work(engine, open, library, dir)).map_err(|e| e.to_string())?;
+        }
         if !app.dir.join("projects").exists() {
             let project = serde_json::from_str(DEMO).map_err(|e| e.to_string())?;
             save_project(&app.dir, &Open { id: "the-empty-seat".into(), project })?;
@@ -180,6 +358,72 @@ impl App {
         f(lock(&self.open).as_mut().ok_or("no project is open")?)
     }
 
+    /// A change the user makes, which can be taken back. Works while the
+    /// director does: its own changes are brought together with this one.
+    fn user<T>(&self, f: impl FnOnce(&mut Project) -> Result<T, String>) -> Result<T, String> {
+        let r = self.with(|o| {
+            let before = o.project.clone();
+            let r = f(&mut o.project);
+            if r.is_err() {
+                o.project = before;
+            } else if o.project != before {
+                save_project(&self.dir, o)?;
+                let mut done = lock(&self.done);
+                done.push((before, o.project.clone()));
+                if done.len() > 50 {
+                    done.remove(0);
+                }
+                lock(&self.undone).clear();
+            }
+            r
+        });
+        self.live.tell(|_| ());
+        r
+    }
+
+    /// Takes back the user's last change (or makes it again) and leaves what
+    /// came after it from others.
+    fn step_back(&self, back: bool) -> Result<bool, String> {
+        let (from, to) = if back { (&self.done, &self.undone) } else { (&self.undone, &self.done) };
+        let Some((before, after)) = lock(from).pop() else { return Ok(false) };
+        self.with(|o| {
+            o.project = if back { view::merged(&after, &before, &o.project) } else { view::merged(&before, &after, &o.project) };
+            save_project(&self.dir, o)
+        })?;
+        lock(to).push((before, after));
+        self.live.tell(|_| ());
+        Ok(true)
+    }
+
+    /// A change by hand to what is selected in the live view.
+    fn by_hand(&self, scene: &str, id: &str, t: f32, e: &view::Edit) -> Result<(), String> {
+        if scene == compile::LINEUP {
+            return Err("this is only the line-up; people can be placed once there is a scene".into());
+        }
+        let l = lock(&self.library).clone();
+        let next = self.user(|p| view::change(p, &l, scene, id, t, e))?;
+        if next != id {
+            self.live.tell(|w| w.select = Some(next));
+        }
+        Ok(())
+    }
+
+    /// The engine goes to something else.
+    fn live_off(&self) -> Result<&Engine, String> {
+        let e = self.engine()?;
+        lock(&self.live.want).on = false;
+        lock(&e.view).on = false;
+        Ok(e)
+    }
+
+    fn fresh(&self, o: Open) {
+        *lock(&self.open) = Some(o);
+        lock(&self.done).clear();
+        lock(&self.undone).clear();
+        lock(&self.run.log).clear();
+        lock(&self.run.helpers).clear();
+    }
+
     fn idle(&self) -> Result<(), String> {
         if self.run.on.load(Ordering::SeqCst) { Err("the director is working on this film; stop it first".into()) } else { Ok(()) }
     }
@@ -192,10 +436,10 @@ impl App {
         Ok(st)
     }
 
-    fn keep(&self, st: Studio) -> Result<(), String> {
-        self.with(|o| {
-            o.project = st.project;
-            save_project(&self.dir, o)
+    fn keep(&self, base: &Project, st: Studio) -> Result<(), String> {
+        self.user(|p| {
+            *p = view::merged(base, &st.project, p);
+            Ok(())
         })?;
         let mut l = lock(&self.library);
         // Favourites may have changed meanwhile; only entries come from a run.
@@ -215,6 +459,18 @@ impl App {
                     "directing": self.run.on.load(Ordering::SeqCst),
                     "log": log.get(from.min(log.len())..),
                     "ask": lock(&self.run.ask).question,
+                    "helpers": *lock(&self.run.helpers),
+                    "undo": lock(&self.done).len(), "redo": lock(&self.undone).len(),
+                    "live": match (&self.engine, lock(&self.live.want).on) {
+                        (Some(e), true) => {
+                            let p = lock(&self.open).as_ref().map(|o| o.project.clone()).unwrap_or_default();
+                            let mut v = lock(&e.view).state(&p);
+                            v["busy"] = self.live.busy.load(Ordering::SeqCst).into();
+                            v["note"] = lock(&self.live.note).clone().into();
+                            v
+                        }
+                        _ => Value::Null,
+                    },
                 })
             }
 
@@ -240,7 +496,7 @@ impl App {
                 let id = (1..).map(|n| if n == 1 { first.clone() } else { format!("{first}-{n}") }).find(|i| !self.dir.join("projects").join(i).exists()).unwrap();
                 let o = Open { id: id.clone(), project: Project { title: if title.is_empty() { "Untitled film".into() } else { title.into() }, ..Default::default() } };
                 save_project(&self.dir, &o)?;
-                *lock(&self.open) = Some(o);
+                self.fresh(o);
                 json!({ "id": id })
             }
             "project.open" => {
@@ -249,8 +505,7 @@ impl App {
                     self.idle()?;
                     let f = self.folder(id)?.join("project.json");
                     let project = std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", f.display()))?;
-                    *lock(&self.open) = Some(Open { id: id.into(), project });
-                    lock(&self.run.log).clear();
+                    self.fresh(Open { id: id.into(), project });
                 }
                 self.call("project", &Value::Null)?
             }
@@ -258,13 +513,23 @@ impl App {
                 let l = lock(&self.library);
                 self.with(|o| Ok(json!({ "id": o.id, "project": o.project, "timeline": timeline(&o.project, &l) })))?
             }
+            // `base` is what the user was looking at when they changed it.
             "project.put" => {
-                self.idle()?;
                 let project: Project = arg(a, "project")?;
-                let mut st = self.studio()?;
-                st.project = project;
-                st.adopt_animations();
-                self.keep(st)?;
+                let base: Option<Project> = if a["base"].is_null() { None } else { Some(arg(a, "base")?) };
+                if base.is_none() {
+                    self.idle()?;
+                }
+                let l = lock(&self.library).clone();
+                self.user(|p| {
+                    *p = view::merged(base.as_ref().unwrap_or(p), &project, p);
+                    adopt_animations(p, &l);
+                    Ok(())
+                })?;
+                self.call("project", &Value::Null)?
+            }
+            "undo" | "redo" => {
+                self.step_back(op == "undo")?;
                 self.call("project", &Value::Null)?
             }
             "project.delete" => {
@@ -279,24 +544,24 @@ impl App {
             }
             // The same checked tools the director has.
             "tool" => {
-                self.idle()?;
                 let mut st = self.studio()?;
+                let base = st.project.clone();
                 // The user's own tap is the permission.
                 st.permissions.0.values_mut().for_each(|p| *p = reel_director::tools::Permission::Allow);
                 let r = st.call(text(a, "name")?, &a["args"])?;
-                self.keep(st)?;
+                self.keep(&base, st)?;
                 r.value
             }
             "project.import" => {
-                self.idle()?;
                 let bytes = std::fs::read(text(a, "path")?).map_err(|e| e.to_string())?;
                 let mut st = self.studio()?;
+                let base = st.project.clone();
                 let name = text(a, "name")?;
                 let stem = name.rsplit_once('.').map_or(name, |n| n.0);
                 let first = slug(stem);
                 let id = (1..).map(|n| if n == 1 { first.clone() } else { format!("{first}-{n}") }).find(|i| !st.project.models.iter().any(|m| &m.id == i)).unwrap();
                 let m = json!(st.import(&id, stem, 0, &bytes)?);
-                self.keep(st)?;
+                self.keep(&base, st)?;
                 m
             }
             // A place file, for Rustudio or Roblox Studio.
@@ -314,6 +579,7 @@ impl App {
                     "id": s.id, "name": s.name, "about": s.about,
                     "marks": s.marks.iter().map(|m| json!({ "name": m.name, "note": m.note, "seat": m.seat.is_some() })).collect::<Vec<_>>()
                 })).collect::<Vec<_>>(),
+                "materials": sets::MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>(),
                 "effects": compile::EFFECTS, "moods": compile::MOODS, "transitions": compile::TRANSITIONS,
                 "categories": CATEGORIES.iter().map(|c| c.0).collect::<Vec<_>>(),
                 "sounds": lock(&self.library).sounds, "wardrobe": lock(&self.library).wardrobe,
@@ -403,11 +669,16 @@ impl App {
             "film.open" => {
                 let l = lock(&self.library).clone();
                 let (p, dir) = self.with(|o| Ok((o.project.clone(), o.id.clone()))).and_then(|(p, id)| Ok((p, self.folder(&id)?)))?;
-                let b = place::build(&p, &l, &dir)?;
-                if !b.compiled.problems.is_empty() {
-                    return Err(b.compiled.problems.join("\n"));
+                let c = compile::compile(&p, &l);
+                if !c.problems.is_empty() {
+                    return Err(c.problems.join("\n"));
                 }
-                self.engine()?.open(&b.bytes)?;
+                if p.scenes.is_empty() {
+                    return Err("there are no scenes yet".into());
+                }
+                let e = self.live_off()?;
+                e.show(&p, &l, &dir, true)?;
+                e.play(true);
                 Value::Null
             }
             "clip.open" => {
@@ -417,11 +688,84 @@ impl App {
                 let e = lock(&self.library).get(id).cloned().ok_or("not in the library")?;
                 let looped = a["loop"].as_bool().unwrap_or(true);
                 let bytes = place::preview(&e, rig, a["speed"].as_f64().unwrap_or(1.0) as f32, looped, avatar, &self.dir)?;
-                self.engine()?.open(&bytes)?;
+                self.live_off()?.open(&bytes)?;
                 Value::Null
             }
             "engine.close" => {
-                self.engine()?.close();
+                self.live_off()?.close();
+                Value::Null
+            }
+
+            // The live view: the film as it is being made, from anywhere
+            "live.open" => {
+                let e = self.engine()?;
+                self.with(|_| Ok(()))?;
+                lock(&e.view).on = true;
+                self.live.tell(|w| w.on = true);
+                e.play(true);
+                Value::Null
+            }
+            "live.close" => {
+                self.live_off()?;
+                Value::Null
+            }
+            "live.list" => lock(&self.engine()?.view).list(),
+            "live.touch" => {
+                let e = self.engine()?;
+                let (edit, scene, id, t) = {
+                    let mut v = lock(&e.view);
+                    let edit = v.touch(text(a, "phase")?, arg(a, "at")?, arg(a, "aspect")?);
+                    (edit, v.scene().to_string(), v.selected().to_string(), v.time)
+                };
+                if let Some(edit) = edit {
+                    if let Err(why) = self.by_hand(&scene, &id, t, &edit) {
+                        lock(&e.view).put_back();
+                        return Err(why);
+                    }
+                }
+                Value::Null
+            }
+            "live.pan" => {
+                lock(&self.engine()?.view).pan(arg(a, "by")?, arg(a, "zoom")?, arg(a, "aspect")?);
+                Value::Null
+            }
+            "live.walk" => {
+                lock(&self.engine()?.view).walk(arg(a, "to")?);
+                Value::Null
+            }
+            "live.select" => {
+                let mut v = lock(&self.engine()?.view);
+                v.select(text(a, "id")?);
+                if a["go"] == true {
+                    v.focus(text(a, "id")?);
+                }
+                Value::Null
+            }
+            "live.scene" => {
+                lock(&self.engine()?.view).enter(text(a, "id")?);
+                Value::Null
+            }
+            "live.seek" => {
+                lock(&self.engine()?.view).seek(arg(a, "time")?);
+                Value::Null
+            }
+            "live.set" => {
+                let mut v = lock(&self.engine()?.view);
+                for (k, to) in [("film", 0), ("follow", 1), ("snap", 2)] {
+                    if let Some(on) = a[k].as_bool() {
+                        *[&mut v.film, &mut v.follow, &mut v.snap][to] = on;
+                    }
+                }
+                Value::Null
+            }
+            "live.edit" => {
+                let e = self.engine()?;
+                let edit: view::Edit = arg(a, "edit")?;
+                let (scene, id, t) = {
+                    let v = lock(&e.view);
+                    (v.scene().to_string(), v.selected().to_string(), v.time)
+                };
+                self.by_hand(&scene, &id, t, &edit)?;
                 Value::Null
             }
             "play" => {
@@ -460,10 +804,11 @@ impl App {
             // Export
             "export.start" => {
                 self.idle()?;
-                let size: [u32; 2] = arg(a, "size")?;
-                let fps: u32 = arg(a, "fps")?;
                 let l = lock(&self.library).clone();
                 let (p, dir) = self.with(|o| Ok((o.project.clone(), o.id.clone()))).and_then(|(p, id)| Ok((p, self.folder(&id)?)))?;
+                // As the film was made, unless something else is asked for.
+                let size = a["resolution"].as_u64().map_or(p.frame.size(), |r| p.frame.at(r as u32));
+                let fps = a["fps"].as_u64().map_or(p.frame.fps, |f| f as u32).clamp(1, 60);
                 let b = place::build(&p, &l, &dir)?;
                 if !b.compiled.problems.is_empty() {
                     return Err(b.compiled.problems.join("\n"));
@@ -471,8 +816,8 @@ impl App {
                 let (sound, lost) = mix::mix(&b.compiled, mix::fetch);
                 let pcm = self.cache.join("export.pcm");
                 save(&pcm, &mix::pcm(&sound))?;
-                self.engine()?.export_start(b.bytes, size, fps)?;
-                json!({ "frames": (p.duration() * fps as f32) as u32, "pcm": pcm, "rate": mix::RATE, "silent": lost })
+                self.live_off()?.export_start(b.bytes, size, fps)?;
+                json!({ "size": size, "fps": fps, "frames": (p.duration() * fps as f32) as u32, "pcm": pcm, "rate": mix::RATE, "silent": lost })
             }
             "export.end" => {
                 self.engine()?.export_end();
@@ -482,7 +827,13 @@ impl App {
 
             // The director
             "direct" => {
-                self.direct(text(a, "story")?, text(a, "key")?, a["mcp_token"].as_str().unwrap_or(""))?;
+                self.direct(text(a, "story")?, &a["keys"], a["mcp_token"].as_str().unwrap_or(""))?;
+                Value::Null
+            }
+            "helper.stop" => {
+                let id: u32 = arg(a, "id")?;
+                lock(&self.run.helpers).iter_mut().filter(|h| h.id == id).for_each(|h| h.stop = true);
+                self.run.answered.notify_all();
                 Value::Null
             }
             "direct.stop" => {
@@ -496,14 +847,23 @@ impl App {
                 Value::Null
             }
             "models" => {
-                let url = lock(&self.settings).url.clone();
-                agent::models(&*self.http, &url)?.into_iter().filter_map(|m| m["id"].as_str().map(|s| json!(s))).collect()
+                let s = lock(&self.settings).clone();
+                let id = a["provider"].as_str().filter(|p| !p.is_empty()).unwrap_or(&s.provider);
+                agent::models(&*self.http, &s.config(id, "", &Value::Null)?.url)?.into_iter().filter_map(|m| m["id"].as_str().map(|s| json!(s))).collect()
             }
-            "settings" => json!(*lock(&self.settings)),
+            "settings" => {
+                let s = lock(&self.settings);
+                json!({ "settings": *s, "services": s.services() })
+            }
             "settings.put" => {
                 let s: Settings = arg(a, "settings")?;
-                if !s.url.starts_with("https://") && !s.url.starts_with("http://127.0.0.1") && !s.url.starts_with("http://localhost") {
-                    return Err("the NIM address must start with https:// so your key is sent safely".into());
+                for p in &s.providers {
+                    if p.name.trim().is_empty() || p.id.is_empty() || agent::PROVIDERS.iter().any(|q| q.0 == p.id) {
+                        return Err("a provider needs a name of its own".into());
+                    }
+                    if !["https://", "http://127.0.0.1", "http://localhost"].iter().any(|h| p.url.starts_with(h)) {
+                        return Err(format!("the address of {} must start with https:// so your key is sent safely", p.name));
+                    }
                 }
                 save(&self.dir.join("settings.json"), &serde_json::to_vec_pretty(&s).unwrap())?;
                 *lock(&self.settings) = s;
@@ -513,59 +873,84 @@ impl App {
         })
     }
 
-    fn direct(&self, story: &str, key: &str, mcp_token: &str) -> Result<(), String> {
+    fn direct(&self, story: &str, keys: &Value, mcp_token: &str) -> Result<(), String> {
         let mut st = self.studio()?;
+        let s = lock(&self.settings).clone();
+        let mut cfg = s.config(&s.provider, &s.model, keys)?;
+        if s.helpers.on {
+            let or = |own: &str, else_: &str| if own.is_empty() { else_.to_string() } else { own.to_string() };
+            let (provider, model) = (or(&s.helpers.provider, &s.provider), or(&s.helpers.model, &s.model));
+            let config = s.config(&provider, &model, keys)?;
+            if config.key.is_empty() && !cfg.key.is_empty() {
+                return Err(format!("Add your {} API key in Settings, or let the helpers use the director's model.", config.service));
+            }
+            cfg.helpers = Some(agent::Helpers { config: Box::new(config), act: s.helpers.act, at_once: s.helpers.at_once.clamp(1, 6) });
+        }
         if self.run.on.swap(true, Ordering::SeqCst) {
             return Err("the director is already at work".into());
         }
-        let s = lock(&self.settings).clone();
         let run = self.run.clone();
         run.stop.store(false, Ordering::SeqCst);
         lock(&run.log).clear();
+        lock(&run.helpers).clear();
         *lock(&run.ask) = Ask::default();
         st.permissions = s.permissions.clone();
         let asked = run.clone();
-        st.approve = Some(Box::new(move |tool, args| {
+        st.approve = Some(Arc::new(move |agent, tool, args| {
+            let _turn = lock(&asked.asking);
             let mut a = lock(&asked.ask);
-            *a = Ask { question: Some(json!({ "tool": tool, "args": args })), answer: None };
-            while a.answer.is_none() && !asked.stop.load(Ordering::SeqCst) {
-                a = asked.answered.wait(a).unwrap_or_else(|e| e.into_inner());
+            *a = Ask { question: Some(json!({ "tool": tool, "args": args, "agent": agent })), answer: None };
+            while a.answer.is_none() && asked.goes_on(agent) {
+                // (now and then, in case the stop came just before)
+                a = asked.answered.wait_timeout(a, std::time::Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
             }
             a.question = None;
             a.answer.take().unwrap_or(false)
         }));
-        // The app shows scenes as they are written.
-        let (open, dir) = (self.open.clone(), self.dir.clone());
-        st.changed = Some(Box::new(move |p| {
+        // The open project is the film everybody works on: the director, its
+        // helpers and the user, who sees each step as it happens.
+        let (open, dir, live) = (self.open.clone(), self.dir.clone(), self.live.clone());
+        st.shared = Some(Arc::new(move |f| {
             if let Some(o) = lock(&open).as_mut() {
-                o.project = p.clone();
-                let _ = save_project(&dir, o);
+                let before = o.project.clone();
+                f(&mut o.project);
+                if o.project != before {
+                    let _ = save_project(&dir, o);
+                    live.tell(|_| ());
+                }
             }
         }));
-        let cfg = agent::Config { url: s.url, key: key.trim().into(), model: s.model, vision: s.vision, ..Default::default() };
         let rustudio = (!s.mcp_url.is_empty()).then(|| mcp::Rustudio { url: s.mcp_url, token: mcp_token.into() });
         let story = story.to_string();
-        let (open, dir, library, base) = (self.open.clone(), self.dir.clone(), self.library.clone(), self.base.clone());
+        let (dir, library, base, live) = (self.dir.clone(), self.library.clone(), self.base.clone(), self.live.clone());
         std::thread::Builder::new()
             .name("reel-director".into())
             .stack_size(8 << 20)
             .spawn(move || {
                 let note = |v: Value| lock(&run.log).push(v);
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    agent::direct(&cfg, &mut st, rustudio.as_ref(), &story, &mut |e| {
-                        note(json!(e));
-                        !run.stop.load(Ordering::SeqCst)
+                    // What each agent has under way, for the camera to follow.
+                    let doing: Mutex<HashMap<u32, (String, String)>> = Mutex::default();
+                    agent::direct(&cfg, &mut st, rustudio.as_ref(), &story, &|agent, e| {
+                        match &e {
+                            agent::Event::Calls { tool, args } => {
+                                let mut d = lock(&doing);
+                                d.remove(&agent);
+                                d.extend(subject(tool, args).map(|s| (agent, s)));
+                            }
+                            agent::Event::Answered { ok: true, .. } => {
+                                if let Some(s) = lock(&doing).remove(&agent) {
+                                    live.tell(|w| w.attend = Some(s));
+                                }
+                            }
+                            _ => {}
+                        }
+                        run.hear(agent, &e)
                     })
                 }))
                 .unwrap_or_else(|_| Err("the director crashed".into()));
                 if let Err(e) = &r {
                     note(json!({ "event": "failed", "why": e }));
-                }
-                if let Some(o) = lock(&open).as_mut() {
-                    o.project = st.project;
-                    if let Err(e) = save_project(&dir, o) {
-                        note(json!({ "event": "failed", "why": e }));
-                    }
                 }
                 let mut l = lock(&library);
                 st.library.entries.into_iter().filter(|e| !base.contains(&e.id)).for_each(|e| l.merge(e));
@@ -688,8 +1073,13 @@ mod tests {
     fn a_director_run_asks_first_and_reports() {
         let a = app("direct");
         a.call("project.open", &json!({ "id": "the-empty-seat" })).unwrap();
-        a.call("direct", &json!({ "story": "A story", "key": "k" })).unwrap();
+        a.call("direct", &json!({ "story": "A story", "keys": { "nvidia": "k" } })).unwrap();
         assert!(a.call("project.put", &json!({ "project": {} })).is_err());
+        // the user changes something meanwhile, and it stays
+        let was = a.call("project", &json!({})).unwrap()["project"].clone();
+        let mut mine = was.clone();
+        mine["scenes"][0]["duration"] = json!(17.0);
+        a.call("project.put", &json!({ "base": was, "project": mine })).unwrap();
         let mut asked = false;
         for _ in 0..500 {
             let s = a.call("state", &json!({})).unwrap();
@@ -707,7 +1097,13 @@ mod tests {
         assert!(asked && s["directing"] == false, "{s}");
         assert!(s["log"].to_string().contains("didn't allow run_luau"), "{s}");
         assert_eq!(s["log"].as_array().unwrap().last().unwrap()["event"], "done");
-        assert_eq!(a.call("project", &json!({})).unwrap()["project"]["title"], "Renamed");
+        let p = a.call("project", &json!({})).unwrap();
+        assert_eq!((&p["project"]["title"], &p["project"]["scenes"][0]["duration"]), (&json!("Renamed"), &json!(17.0)));
+        // taking the user's change back leaves the director's
+        let p = a.call("undo", &json!({})).unwrap();
+        assert_eq!((&p["project"]["title"], &p["project"]["scenes"][0]["duration"]), (&json!("Renamed"), &was["scenes"][0]["duration"]));
+        assert_eq!(a.call("redo", &json!({})).unwrap()["project"]["scenes"][0]["duration"], 17.0);
+        assert_eq!(a.call("state", &json!({})).unwrap()["undo"], 1);
         std::fs::remove_dir_all(&a.dir).unwrap();
     }
 

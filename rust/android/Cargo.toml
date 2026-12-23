@@ -1,12 +1,12 @@
 [package]
 name = "reel-android"
-description = "What BlockReel's Kotlin app calls: projects, library, director, engine"
+description = "What Roblox Creator's Kotlin app calls: projects, library, director, engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "blockreel"
+name = "robloxcreator"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

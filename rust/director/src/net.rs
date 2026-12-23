@@ -35,7 +35,7 @@ impl Default for Web {
             .timeout_global(Some(Duration::from_secs(300)))
             .timeout_connect(Some(Duration::from_secs(15)))
             .http_status_as_error(false)
-            .user_agent("BlockReel/0.1")
+            .user_agent("RobloxCreator/0.2")
             .build()
             .into())
     }

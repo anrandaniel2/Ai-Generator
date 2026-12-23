@@ -15,5 +15,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "BlockReel"
+rootProject.name = "RobloxCreator"
 include(":app")

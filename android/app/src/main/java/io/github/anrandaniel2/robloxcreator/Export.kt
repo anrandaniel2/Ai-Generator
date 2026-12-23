@@ -1,4 +1,4 @@
-package io.github.anrandaniel2.blockreel
+package io.github.anrandaniel2.robloxcreator
 
 import android.app.Application
 import android.content.ContentValues
@@ -185,7 +185,7 @@ private suspend fun keep(app: Application, file: File, title: String): Uri = wit
     val values = ContentValues().apply {
         put(MediaStore.Video.Media.DISPLAY_NAME, "$title.mp4")
         put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-        put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/BlockReel")
+        put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Roblox Creator")
         put(MediaStore.Video.Media.IS_PENDING, 1)
     }
     val uri = r.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: throw Refused("The gallery refused the film.")
@@ -209,11 +209,11 @@ fun ExportSheet(s: Studio, onClose: () -> Unit) {
             at != null -> {
                 Text(if (at == 0f) "Getting the film ready" else "Filming, ${(at * 100).toInt()}%")
                 LinearProgressIndicator({ at }, Modifier.fillMaxWidth())
-                Quiet("Keep BlockReel open. Long films take a while: every frame is drawn on this phone.")
+                Quiet("Keep Roblox Creator open. Long films take a while: every frame is drawn on this phone.")
                 OutlinedButton({ s.stopExport() }) { Text("Stop") }
             }
             done != null -> {
-                Text(if (Build.VERSION.SDK_INT >= 29) "Saved in Movies/BlockReel." else "The film is ready. Share it to save it.")
+                Text(if (Build.VERSION.SDK_INT >= 29) "Saved in Movies/Roblox Creator." else "The film is ready. Share it to save it.")
                 Button({
                     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", done)
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))

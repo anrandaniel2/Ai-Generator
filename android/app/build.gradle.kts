@@ -5,10 +5,10 @@ plugins {
 }
 
 android {
-    namespace = "io.github.anrandaniel2.blockreel"
+    namespace = "io.github.anrandaniel2.robloxcreator"
     compileSdk = 36
     defaultConfig {
-        applicationId = "io.github.anrandaniel2.blockreel"
+        applicationId = "io.github.anrandaniel2.robloxcreator"
         // Rustudio's engine needs API 28.
         minSdk = 28
         targetSdk = 35

@@ -1,4 +1,4 @@
-package io.github.anrandaniel2.blockreel
+package io.github.anrandaniel2.robloxcreator
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -151,7 +151,7 @@ private fun Detail(s: Studio, e: JSONObject, collections: List<String>, onClose:
             Text("Speed ${"%.2f".format(speed)}×")
             Slider(speed, { speed = it }, valueRange = 0.25f..2.5f, onValueChangeFinished = { s.preview(id, rig, speed, loop) })
         } else {
-            Quiet("Roblox only gives this animation's file to accounts that may use it. BlockReel keeps its details. Sign in to try with your own account.")
+            Quiet("Roblox only gives this animation's file to accounts that may use it. Roblox Creator keeps its details. Sign in to try with your own account.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ onClose(); s.page = Page.Settings }) { Text(if (s.account.optBoolean("signed_in")) "Account" else "Sign in to Roblox") }
                 OutlinedButton({

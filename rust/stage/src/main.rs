@@ -4,6 +4,7 @@
 //!   reel build   PROJECT.json OUT.rbxl
 //!   reel shots   PROJECT.json OUT_DIR T,T,...
 //!   reel render  PROJECT.json OUT.mp4 [--fps N] [--size WxH]     (needs ffmpeg)
+//!   reel live    PROJECT.json OUT_DIR         (the film put together step by step, as the live view shows it)
 //!   reel preview ID|FILE OUT_DIR [R15|R6]
 //!   reel direct  STORY.txt PROJECT.json       (needs NVIDIA_API_KEY)
 //!   reel mcp     PROJECT.json                 (JSON-RPC lines on stdin/stdout)
@@ -14,7 +15,7 @@ use std::process::{exit, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use reel_director::{agent, library::Library, mcp, model::{Project, Rig}, net::Web, place, tools::Studio, validate};
+use reel_director::{agent, library::Library, mcp, model::{Frame, Project, Rig}, net::Web, place, tools::Studio, validate, view};
 use reel_stage::{engine, mix, Engine, EngineAssets, Stage};
 
 fn die(e: impl std::fmt::Display) -> ! {
@@ -145,6 +146,80 @@ fn main() {
                 die("ffmpeg failed");
             }
         }
+        "live" => {
+            let (whole, dir) = load(arg(1));
+            let lib = library();
+            std::fs::create_dir_all(arg(2)).unwrap_or_else(|e| die(e));
+            std::env::set_var("RUSTUDIO_NO_AUDIO", "1");
+            let e = Engine::start(engine::Options { scratch: std::env::temp_dir().join("reel"), account: false, size });
+            let shot = |name: &str| {
+                let t = Instant::now();
+                let png = e.picture().unwrap_or_else(|e| die(e));
+                std::fs::write(format!("{}/{name}.png", arg(2)), png).unwrap_or_else(|e| die(e));
+                eprintln!("{name}.png {:.1}s {:?}", t.elapsed().as_secs_f32(), e.state());
+            };
+            let show = |p: &Project| {
+                let t = Instant::now();
+                e.show(p, &lib, &dir, true).unwrap_or_else(|e| die(e));
+                eprintln!("shown in {:.2}s", t.elapsed().as_secs_f32());
+            };
+            let aspect = size[0] as f32 / size[1] as f32;
+            e.view.lock().unwrap().on = true;
+            // everybody, before there is a scene
+            let mut p = Project { scenes: vec![], ..whole.clone() };
+            show(&p);
+            shot("1-cast");
+            // the first scene, then something built in it, then moved by hand
+            let first = whole.scenes.first().cloned().unwrap_or_else(|| die("no scenes"));
+            p.scenes.push(first.clone());
+            show(&p);
+            e.view.lock().unwrap().enter(&first.id);
+            shot("2-scene");
+            let throne = serde_json::json!({ "id": "throne", "name": "Throne", "at": [0, 0, 0], "parts": [
+                { "name": "Seat", "at": [0, 1.2, 0], "size": [3, 0.5, 3], "color": [150, 30, 50], "material": "Fabric" },
+                { "name": "Back", "at": [0, 3.4, 1.3], "size": [3, 4.2, 0.4], "color": [212, 175, 55], "material": "Metal" },
+                { "name": "Base", "at": [0, 0.5, 0], "size": [2.6, 1, 2.6], "color": [120, 90, 40], "material": "Wood" },
+                { "name": "Jewel", "shape": "ball", "at": [0, 5.8, 1.3], "size": [0.8, 0.8, 0.8], "color": [90, 230, 255], "material": "Neon", "light": 10 }
+            ] });
+            p.scenes[0].objects.push(serde_json::from_value(throne).unwrap());
+            show(&p);
+            {
+                let mut v = e.view.lock().unwrap();
+                v.attend(&first.id, "object:throne");
+                v.select("object:throne");
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            shot("3-built");
+            let next = view::change(&mut p, &lib, &first.id, "object:throne", 0.0, &view::Edit { by: Some([4.0, 0.0, 2.0]), turn: Some(60.0), color: Some([40, 90, 200]), ..Default::default() }).unwrap_or_else(|e| die(e));
+            show(&p);
+            e.view.lock().unwrap().focus(&next);
+            std::thread::sleep(Duration::from_secs(1));
+            shot("4-moved");
+            // a finger holds it: the change isn't in the project yet
+            {
+                let mut v = e.view.lock().unwrap();
+                v.touch("down", [0.5, 0.5], aspect);
+                v.touch("move", [0.68, 0.58], aspect);
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            shot("5-held");
+            e.view.lock().unwrap().touch("cancel", [0.0; 2], aspect);
+            // the whole film, and one of its own pictures out of the live view
+            show(&whole);
+            let last = whole.scenes.last().unwrap();
+            e.view.lock().unwrap().enter(&last.id);
+            std::thread::sleep(Duration::from_secs(1));
+            shot("6-last");
+            for (name, frame) in [("7-film", "16:9"), ("8-tall", "9:16")] {
+                let size = Frame { aspect: frame.into(), ..Default::default() }.at(540);
+                let (png, seen) = reel_director::tools::Engine::capture(&e, 6.0, size, "return workspace:GetAttribute('ReelScene')").unwrap_or_else(|e| die(e));
+                std::fs::write(format!("{}/{name}.png", arg(2)), png).unwrap_or_else(|e| die(e));
+                eprintln!("{name}.png {seen}");
+            }
+            if !e.state().error.is_empty() || !e.state().missing.is_empty() {
+                die(format!("{:?}", e.state()));
+            }
+        }
         "preview" => {
             let lib = library();
             let rig = if args.get(3).is_some_and(|r| r == "R6") { Rig::R6 } else { Rig::R15 };
@@ -160,17 +235,18 @@ fn main() {
         }
         "direct" => {
             let story = std::fs::read_to_string(arg(1)).unwrap_or_else(|e| die(e));
-            let cfg = agent::Config {
+            let one = agent::Config {
                 key: std::env::var("NVIDIA_API_KEY").unwrap_or_default(),
                 model: std::env::var("NIM_MODEL").unwrap_or_else(|_| agent::DEFAULT_MODEL.into()),
                 ..Default::default()
             };
+            let cfg = agent::Config { helpers: Some(agent::Helpers { config: Box::new(one.clone()), act: true, at_once: 3 }), ..one };
             let dir = Path::new(arg(2)).parent().unwrap_or(Path::new(".")).to_path_buf();
             let mut st = Studio::new(Project::default(), library(), dir, Arc::new(Web::default()), Arc::new(EngineAssets));
             std::env::set_var("RUSTUDIO_NO_AUDIO", "1");
             st.engine = Some(Arc::new(Engine::start(engine::Options { scratch: std::env::temp_dir().join("reel"), account: false, size: [960, 540] })));
-            let r = agent::direct(&cfg, &mut st, None, &story, &mut |e| {
-                eprintln!("{}", serde_json::to_string(&e).unwrap());
+            let r = agent::direct(&cfg, &mut st, None, &story, &|agent, e| {
+                eprintln!("{agent} {}", serde_json::to_string(&e).unwrap());
                 true
             });
             std::fs::write(arg(2), serde_json::to_string_pretty(&st.project).unwrap()).unwrap_or_else(|e| die(e));

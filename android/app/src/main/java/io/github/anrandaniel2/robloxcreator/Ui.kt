@@ -1,4 +1,4 @@
-package io.github.anrandaniel2.blockreel
+package io.github.anrandaniel2.robloxcreator
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -54,7 +54,7 @@ object Ink {
 }
 
 @Composable
-fun BlockReelTheme(content: @Composable () -> Unit) {
+fun CreatorTheme(content: @Composable () -> Unit) {
     val colors = darkColorScheme(
         primary = Ink.tally, onPrimary = Color(0xFF2A0B06),
         primaryContainer = Color(0xFF5A2A22), onPrimaryContainer = Color(0xFFFFDAD3),

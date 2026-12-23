@@ -17,7 +17,7 @@ use crate::{
     library::{default_id, AnimationEntry, Library},
     model::*,
     roblox::LOCAL_IDS,
-    sets,
+    sets::{self, mul3, yawed as yaw},
 };
 
 const SERVER: &str = include_str!("reel_server.luau");
@@ -25,21 +25,11 @@ const CLIENT: &str = include_str!("reel_client.luau");
 const LIB: &str = include_str!("reel_lib.luau");
 
 /// Studs between sets, so one never shows behind another.
-const APART: f32 = 4000.0;
+pub const APART: f32 = 4000.0;
 
 fn mul(m: Matrix3, v: Vector3) -> Vector3 {
-    let dot = |a: Vector3| a.x * v.x + a.y * v.y + a.z * v.z;
-    Vector3::new(dot(m.x), dot(m.y), dot(m.z))
-}
-
-fn mul3(a: Matrix3, b: Matrix3) -> Matrix3 {
-    let col = |i: usize| match i {
-        0 => Vector3::new(b.x.x, b.y.x, b.z.x),
-        1 => Vector3::new(b.x.y, b.y.y, b.z.y),
-        _ => Vector3::new(b.x.z, b.y.z, b.z.z),
-    };
-    let (c0, c1, c2) = (mul(a, col(0)), mul(a, col(1)), mul(a, col(2)));
-    Matrix3::new(Vector3::new(c0.x, c1.x, c2.x), Vector3::new(c0.y, c1.y, c2.y), Vector3::new(c0.z, c1.z, c2.z))
+    let p = sets::mul(m, [v.x, v.y, v.z]);
+    Vector3::new(p[0], p[1], p[2])
 }
 
 /// Turns and moves every part under `root`.
@@ -62,11 +52,6 @@ fn shift(dom: &mut WeakDom, root: Ref, turn: Matrix3, by: Vector3, anchor: bool)
             i.properties.insert(anchored, Variant::Bool(true));
         }
     }
-}
-
-fn yaw(deg: f32) -> Matrix3 {
-    let (s, c) = deg.to_radians().sin_cos();
-    Matrix3::new(Vector3::new(c, 0.0, s), Vector3::new(0.0, 1.0, 0.0), Vector3::new(-s, 0.0, c))
 }
 
 fn text(name: &str, value: String) -> InstanceBuilder {
@@ -130,13 +115,65 @@ fn built_as(p: &Placement) -> String {
     }
 }
 
-/// `(name in the place, face or 0, who)`.
-fn cast_json(list: &[(String, u64, &Character)]) -> String {
-    let cast: Vec<_> = list
-        .iter()
-        .map(|(id, face, c)| json!({ "id": id, "name": c.name, "rig": c.rig, "avatar": c.avatar, "scale": c.scale, "face": face }))
-        .collect();
-    serde_json::to_string(&cast).unwrap()
+fn figure(id: &str, face: u64, c: &Character) -> Value {
+    json!({ "id": id, "name": c.name, "rig": c.rig, "avatar": c.avatar, "scale": c.scale, "face": face })
+}
+
+/// Everybody who is built for the film. Someone with another face in some
+/// scene is built once more, under a name of its own.
+pub(crate) fn cast(project: &Project) -> Vec<Value> {
+    let mut used: Vec<Value> = Vec::new();
+    for p in project.scenes.iter().flat_map(|s| &s.cast) {
+        let Some(c) = project.characters.iter().find(|c| c.id == p.character) else { continue };
+        let id = built_as(p);
+        if !used.iter().any(|u| u["id"] == id.as_str()) {
+            used.push(figure(&id, p.face.unwrap_or(0), c));
+        }
+    }
+    used
+}
+
+/// A compiled scene as the film's script reads it, with its set at `x`.
+pub(crate) fn scene_json(project: &Project, s: &compile::Reel, x: f32) -> Value {
+    let mut v = serde_json::to_value(s).unwrap();
+    v["x"] = json!(x);
+    for p in project.scene(&s.id).map(|s| &s.cast[..]).unwrap_or_default().iter().filter(|p| p.face.is_some()) {
+        let rename = |at: &mut Value| {
+            if *at == json!(p.character) {
+                *at = built_as(p).into();
+            }
+        };
+        v["actors"].as_array_mut().into_iter().flatten().for_each(|a| rename(&mut a["id"]));
+        for c in v["cams"].as_array_mut().into_iter().flatten() {
+            for k in ["a", "b"] {
+                if let Some(at) = c.get_mut(k).and_then(|a| a.get_mut("c")) {
+                    rename(at);
+                }
+            }
+        }
+    }
+    v
+}
+
+/// The place a film is made in: the scripts, the user's own files, and
+/// nobody and nothing yet. `live` sends the rest to it while it plays.
+pub(crate) fn workshop(project: &Project, dir: &Path) -> Result<Vec<u8>, String> {
+    let (mut dom, reel, _) = skeleton(&project.title);
+    let storage = dom.root().children().iter().copied().find(|r| dom.get_by_ref(*r).is_some_and(|i| i.class == "ServerStorage")).unwrap();
+    let stock = dom.insert(storage, InstanceBuilder::new("Folder").with_name("Stock"));
+    for m in &project.models {
+        let at = dom.insert(stock, InstanceBuilder::new("Model").with_name(m.id.clone()));
+        import(&mut dom, at, &dir.join(&m.file), m.environment)?;
+    }
+    for e in project.animations.iter().filter(|e| !e.file.is_empty()) {
+        // (one that went missing is reported when a scene plays it)
+        let _ = add_local_clip(&mut dom, reel, dir, e);
+    }
+    dom.insert(reel, text("Cast", "[]".into()));
+    dom.insert(reel, text("Clips", "{}".into()));
+    dom.insert(reel, InstanceBuilder::new("Folder").with_name("Scenes"));
+    dom.insert(reel, text("Title", project.title.clone()));
+    encode(&dom)
 }
 
 /// Puts a local clip's own KeyframeSequence into the place, untouched.
@@ -158,7 +195,7 @@ fn add_local_clip(dom: &mut WeakDom, reel: Ref, dir: &Path, e: &AnimationEntry) 
 }
 
 /// What the scripts need to know about each clip.
-fn clip_table<'a>(ids: impl Iterator<Item = u64>, find: impl Fn(u64) -> Option<&'a AnimationEntry>) -> String {
+pub(crate) fn clip_table<'a>(ids: impl Iterator<Item = u64>, find: impl Fn(u64) -> Option<&'a AnimationEntry>) -> String {
     let mut m = BTreeMap::new();
     for id in ids {
         let len = find(id).map_or(0.0, |e| e.info.duration);
@@ -190,8 +227,8 @@ pub fn build(project: &Project, lib: &Library, dir: &Path) -> Result<Built, Stri
         let x = origins.len() as f32 * APART;
         origins.insert(s.set.clone(), x);
         let at = dom.insert(sets_ref, InstanceBuilder::new("Model").with_name(s.set.clone()));
-        if let Some(set) = sets::build(&s.set) {
-            for b in set.model {
+        if let Some(set) = sets::of(project, &s.set) {
+            for b in set.model() {
                 dom.insert(at, b);
             }
         } else if let Some(m) = project.models.iter().find(|m| m.id == s.set) {
@@ -206,19 +243,17 @@ pub fn build(project: &Project, lib: &Library, dir: &Path) -> Result<Built, Stri
             import(&mut dom, holder, &dir.join(&m.file), false)?;
             shift(&mut dom, holder, yaw(p.yaw), Vector3::new(p.at[0] + origins[&reel_scene.set], p.at[1], p.at[2]), p.anchored);
         }
-    }
-
-    // Someone with another face in some scene is built once more, under a
-    // name of its own.
-    let mut used: Vec<(String, u64, &Character)> = Vec::new();
-    for p in project.scenes.iter().flat_map(|s| &s.cast) {
-        let Some(c) = project.characters.iter().find(|c| c.id == p.character) else { continue };
-        let id = built_as(p);
-        if !used.iter().any(|u| u.0 == id) {
-            used.push((id, p.face.unwrap_or(0), c));
+        for o in &s.objects {
+            let holder = dom.insert(sets_ref, InstanceBuilder::new("Model").with_name(format!("prop:{}:{}", reel_scene.id, o.id)));
+            let folder = dom.insert(holder, InstanceBuilder::new("Folder").with_name("Parts"));
+            for p in sets::object(o) {
+                dom.insert(folder, p.instance());
+            }
+            shift(&mut dom, holder, CFrame::identity().orientation, Vector3::new(origins[&reel_scene.set], 0.0, 0.0), true);
         }
     }
-    dom.insert(reel, text("Cast", cast_json(&used)));
+
+    dom.insert(reel, text("Cast", serde_json::to_string(&cast(project)).unwrap()));
     let find = |id: u64| project.animation(id).or_else(|| lib.get(id));
     dom.insert(reel, text("Clips", clip_table(compiled.clips.iter().copied(), find)));
     for id in &compiled.clips {
@@ -228,23 +263,7 @@ pub fn build(project: &Project, lib: &Library, dir: &Path) -> Result<Built, Stri
     }
     let scenes = dom.insert(reel, InstanceBuilder::new("Folder").with_name("Scenes"));
     for (i, s) in compiled.scenes.iter().enumerate() {
-        let mut v = serde_json::to_value(s).unwrap();
-        v["x"] = json!(origins[&s.set]);
-        for p in project.scene(&s.id).map(|s| &s.cast[..]).unwrap_or_default().iter().filter(|p| p.face.is_some()) {
-            let mut rename = |at: &mut Value| {
-                if *at == json!(p.character) {
-                    *at = built_as(p).into();
-                }
-            };
-            v["actors"].as_array_mut().into_iter().flatten().for_each(|a| rename(&mut a["id"]));
-            for c in v["cams"].as_array_mut().into_iter().flatten() {
-                for k in ["a", "b"] {
-                    if let Some(at) = c.get_mut(k).and_then(|a| a.get_mut("c")) {
-                        rename(at);
-                    }
-                }
-            }
-        }
+        let v = scene_json(project, s, origins[&s.set]);
         dom.insert(scenes, text(&format!("{:03}", i + 1), v.to_string()));
     }
     dom.insert(reel, text("Title", project.title.clone()));
@@ -288,7 +307,7 @@ fn import(dom: &mut WeakDom, at: Ref, file: &Path, place: bool) -> Result<(), St
 pub fn preview(e: &AnimationEntry, rig: Rig, speed: f32, looped: bool, avatar: Option<Avatar>, dir: &Path) -> Result<Vec<u8>, String> {
     let (mut dom, reel, sets_ref) = skeleton("Preview");
     let at = dom.insert(sets_ref, InstanceBuilder::new("Model").with_name("studio"));
-    for b in sets::build("studio").unwrap().model {
+    for b in sets::build("studio").unwrap().model() {
         dom.insert(at, b);
     }
     let who = Character {
@@ -298,7 +317,7 @@ pub fn preview(e: &AnimationEntry, rig: Rig, speed: f32, looped: bool, avatar: O
         avatar: avatar.unwrap_or(Avatar::Outfit { shirt: 607785314, pants: 398633812, face: 0, hair: vec![], hats: vec![607702162], skin: [234, 184, 146] }),
         scale: 1.0,
     };
-    dom.insert(reel, text("Cast", cast_json(&[(who.id.clone(), 0, &who)])));
+    dom.insert(reel, text("Cast", json!([figure(&who.id, 0, &who)]).to_string()));
     let idle = default_id("idle", rig);
     dom.insert(reel, text("Clips", clip_table([idle, e.id].into_iter(), |id| (id == e.id).then_some(e))));
     if !e.file.is_empty() {

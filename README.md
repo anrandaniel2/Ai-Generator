@@ -1,4 +1,4 @@
-# BlockReel
+# Roblox Creator
 
 Write a story on an Android phone and get a Roblox machinima: real avatars, real Roblox animations, sets, camera work, dialogue and sound, filmed in a Roblox-compatible engine. An NVIDIA NIM model directs it by calling tools, and every choice it makes can be changed by hand on a timeline.
 
@@ -42,7 +42,7 @@ Rustudio has its own MCP server for a place open in its editor. If its address a
     tools/build-native.sh            # needs Rust 1.95+, NDK 27
     cd android && gradle assembleDebug   # needs JDK 17, SDK 36
 
-CI does the same and uploads `blockreel-apk`. The first start of the app downloads about 60 MB of Roblox's default content from Roblox, as Rustudio does.
+CI does the same and uploads `roblox-creator-apk`. The first start of the app downloads about 60 MB of Roblox's default content from Roblox, as Rustudio does.
 
 On Linux, with a Vulkan driver and ffmpeg:
 
@@ -53,10 +53,10 @@ On Linux, with a Vulkan driver and ffmpeg:
 
 ## Licence and credits
 
-BlockReel is licensed under the GNU General Public License, version 3 only: see `LICENSE`. It links Rustudio, which is under the same licence, © its contributors. Rustudio's own credits are in `third_party/rustudio/CREDITS.md`; parts of it derive from r-engine (GPL-2.0-or-later, © its authors). The versions of third-party crates Rustudio patches are used from its `vendor/` folder.
+Roblox Creator is licensed under the GNU General Public License, version 3 only: see `LICENSE`. It links Rustudio, which is under the same licence, © its contributors. Rustudio's own credits are in `third_party/rustudio/CREDITS.md`; parts of it derive from r-engine (GPL-2.0-or-later, © its authors). The versions of third-party crates Rustudio patches are used from its `vendor/` folder.
 
 If you pass the app on, pass on its source too, including the submodule at the commit used.
 
 Roblox's animations, avatar items, music and default content belong to Roblox and their creators. None are in this repository; they are downloaded from Roblox at run time. Sound effects are synthesised by `rust/director/src/sfx.rs`.
 
-BlockReel isn't made or endorsed by Roblox or NVIDIA.
+Roblox Creator isn't made or endorsed by Roblox or NVIDIA.

@@ -1,12 +1,19 @@
 //! A stage on its own thread, driven by messages: the app's preview window,
 //! the director's previews and the exporter share it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui_wgpu::wgpu::SurfaceTarget;
+use reel_director::{
+    library::Library,
+    live::{self, Show, Update},
+    model::Project,
+    view::{Nudge, View},
+};
+use rustudio_engine::runtime::Side;
 use rustudio_player::account::SessionState;
 use serde::Serialize;
 use serde_json::Value;
@@ -22,7 +29,11 @@ enum Cmd {
     Close,
     Set(&'static str, String),
     Luau(String, Reply<Value>),
-    Capture(f32, Reply<Vec<u8>>),
+    /// Sends a change to the running film; answers when it is on show, or
+    /// right away when nobody waits for that.
+    Change(Update, bool, Reply<()>),
+    Capture(f32, [u32; 2], String, Reply<(Vec<u8>, Value)>),
+    Picture(Reply<Vec<u8>>),
     ExportStart(Vec<u8>, [u32; 2], u32, Reply<()>),
     ExportFrame(u32, Reply<Vec<u8>>),
     ExportEnd,
@@ -61,6 +72,9 @@ pub struct Account {
 pub struct Engine {
     tx: Arc<Mutex<Sender<Cmd>>>,
     state: Arc<Mutex<State>>,
+    /// What the running film has been told.
+    show: Arc<Mutex<Show>>,
+    pub view: Arc<Mutex<View>>,
 }
 
 pub struct Options {
@@ -75,13 +89,15 @@ impl Engine {
         let (tx, rx) = channel();
         let state = Arc::new(Mutex::new(State { phase: "starting".into(), ..Default::default() }));
         let shared = state.clone();
+        let view = Arc::new(Mutex::new(View::default()));
+        let eye = view.clone();
         std::thread::Builder::new()
             .name("reel-engine".into())
             // Luau and the decoders were written for a main thread's stack.
             .stack_size(32 << 20)
-            .spawn(move || run(opts, rx, shared))
+            .spawn(move || run(opts, rx, shared, eye))
             .expect("engine thread");
-        Engine { tx: Arc::new(Mutex::new(tx)), state }
+        Engine { tx: Arc::new(Mutex::new(tx)), state, show: Default::default(), view }
     }
 
     pub fn state(&self) -> State {
@@ -109,7 +125,42 @@ impl Engine {
         let _ = self.ask(Cmd::Detach);
     }
     pub fn close(&self) {
+        self.show.lock().unwrap().forget();
         self.send(Cmd::Close);
+    }
+
+    /// Plays a place of its own, a clip's preview for one.
+    pub fn open(&self, place: &[u8]) -> Result<(), String> {
+        let mut show = self.show.lock().unwrap();
+        show.forget();
+        self.ask(|r| Cmd::Open(place.to_vec(), r))
+    }
+
+    /// Brings the film in the engine up to `project`, opening it when it
+    /// isn't there. Only what changed is sent, so this can follow every edit.
+    /// With `wait`, returns once everybody is there and all is loaded.
+    pub fn show(&self, project: &Project, lib: &Library, dir: &Path, wait: bool) -> Result<(), String> {
+        let mut show = self.show.lock().unwrap();
+        let (own, compiled) = live::compiled(project, lib);
+        let project = own.as_ref().unwrap_or(project);
+        if let Some(place) = show.place(project, dir)? {
+            if let Err(e) = self.ask(|r| Cmd::Open(place, r)) {
+                show.forget();
+                return Err(e);
+            }
+        }
+        if let Some(u) = show.update(project, lib, &compiled) {
+            if let Err(e) = self.ask(|r| Cmd::Change(u, wait, r)) {
+                show.forget();
+                return Err(e);
+            }
+        }
+        self.view.lock().unwrap().load(project, &compiled, &show, dir);
+        Ok(())
+    }
+    /// What there is to see right now, as a PNG.
+    pub fn picture(&self) -> Result<Vec<u8>, String> {
+        self.ask(Cmd::Picture)
     }
     pub fn play(&self, on: bool) {
         self.send(Cmd::Set("ReelPlaying", on.to_string()));
@@ -138,6 +189,8 @@ impl Engine {
 
     /// Export: the film played with a fixed step, frame after frame.
     pub fn export_start(&self, place: Vec<u8>, size: [u32; 2], fps: u32) -> Result<(), String> {
+        let mut show = self.show.lock().unwrap();
+        show.forget();
         self.ask(|r| Cmd::ExportStart(place, size, fps, r))
     }
     /// RGBA of frame `n`; ask in order.
@@ -150,14 +203,14 @@ impl Engine {
 }
 
 impl reel_director::tools::Engine for Engine {
-    fn open(&self, place: &[u8]) -> Result<(), String> {
-        self.ask(|r| Cmd::Open(place.to_vec(), r))
+    fn show(&self, project: &Project, lib: &Library, dir: &Path) -> Result<(), String> {
+        Engine::show(self, project, lib, dir, true)
     }
     fn luau(&self, code: &str) -> Result<Value, String> {
         self.ask(|r| Cmd::Luau(code.to_string(), r))
     }
-    fn capture(&self, time: f32) -> Result<Vec<u8>, String> {
-        self.ask(|r| Cmd::Capture(time, r))
+    fn capture(&self, time: f32, size: [u32; 2], probe: &str) -> Result<(Vec<u8>, Value), String> {
+        self.ask(|r| Cmd::Capture(time, size, probe.into(), r))
     }
 }
 
@@ -176,7 +229,7 @@ struct Export {
     back: [u32; 2],
 }
 
-fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>) {
+fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>, view: Arc<Mutex<View>>) {
     let put = |f: &dyn Fn(&mut State)| f(&mut state.lock().unwrap());
     let fail = |e: String| put(&|s| {
         s.phase = "failed".into();
@@ -203,11 +256,16 @@ fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>) {
     });
     // Someone waiting for the film to be ready.
     let mut opening: Option<(Reply<()>, Instant)> = None;
+    // Someone waiting for a change to be on show.
+    let mut changing: Option<(Reply<()>, u64, Instant)> = None;
+    // Someone waiting for a picture, and the frames until it is taken.
+    let mut picture: Option<(Reply<Vec<u8>>, i32)> = None;
     let mut export: Option<Export> = None;
+    let (mut camera, mut nudge, mut looped, mut stepped) = (None, None::<Nudge>, false, Instant::now());
     let (mut frames, mut since, mut fps) = (0u32, Instant::now(), 0.0);
     loop {
         // While nothing is on show there is nothing to draw: wait for work.
-        let live = stage.game.is_playing() && export.is_none() && (stage.windowed() || opening.is_some());
+        let live = stage.game.is_playing() && export.is_none() && (stage.windowed() || opening.is_some() || changing.is_some() || picture.is_some());
         let cmd = if live {
             match rx.try_recv() {
                 Ok(c) => Some(c),
@@ -245,6 +303,10 @@ fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>) {
                     s.missing.clear();
                     s.time = 0.0;
                 });
+                (camera, nudge, looped) = (None, None, false);
+                if let Some((old, ..)) = changing.take() {
+                    let _ = old.send(Err("another film was opened".into()));
+                }
                 match stage.open(&place, &opts.scratch, None) {
                     Ok(()) => opening = Some((r, Instant::now() + Duration::from_secs(120))),
                     Err(e) => {
@@ -268,13 +330,42 @@ fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>) {
             Some(Cmd::Luau(code, r)) => {
                 let _ = r.send(stage.luau(&code));
             }
-            Some(Cmd::Capture(t, r)) => {
+            Some(Cmd::Change(u, wait, r)) => {
+                if !stage.game.is_playing() {
+                    let _ = r.send(Err("the film was closed".into()));
+                    continue;
+                }
+                // (what a finger holds goes back first, and is taken up again)
+                if nudge.is_some() && view.lock().unwrap().holding() {
+                    stage.game.run_luau(Side::Client, "shared.ReelNudge()");
+                }
+                let sent = if u.build.is_empty() { Ok(()) } else { stage.send(Side::Server, "ReelBuild", &u.build) }.and_then(|_| stage.send(Side::Client, "ReelApply", &u.apply));
+                nudge = None;
+                match sent {
+                    Ok(()) if wait => changing = Some((r, u.n, Instant::now() + Duration::from_secs(60))),
+                    other => {
+                        let _ = r.send(other);
+                    }
+                }
+            }
+            Some(Cmd::Picture(r)) => picture = Some((r, 40)),
+            Some(Cmd::Capture(t, size, probe, r)) => {
                 let _ = r.send(if stage.game.is_playing() {
-                    let (was, playing) = (stage.number("ReelTime"), stage.attribute("ReelPlaying") == Some(Value::Bool(true)));
+                    // The film's own picture, whatever the window shows.
+                    let (was, playing, back) = (stage.number("ReelTime"), stage.attribute("ReelPlaying") == Some(Value::Bool(true)), stage.size());
+                    stage.private = true;
+                    stage.set("ReelCam", "nil");
+                    stage.resize(size);
                     stage.show(t, Duration::from_secs(20));
-                    let shot = stage.png();
+                    let shot = stage.png().and_then(|p| Ok((p, stage.luau(&probe)?)));
                     stage.set("ReelSeek", &format!("{was}"));
                     stage.set("ReelPlaying", &playing.to_string());
+                    stage.resize(back);
+                    if let Some(c) = &camera {
+                        stage.set("ReelCam", c);
+                    }
+                    stage.frame();
+                    stage.private = false;
                     shot
                 } else {
                     Err("no film is open".into())
@@ -333,6 +424,33 @@ fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>) {
             None => {}
         }
         if live {
+            let dt = stepped.elapsed().as_secs_f32().min(0.1);
+            stepped = Instant::now();
+            let [w, h] = stage.size();
+            // (never waits for whoever is reading the view: the next frame will do)
+            if let Some(eye) = view.try_lock().ok().map(|mut v| v.step(dt, stage.number("ReelTime"), w as f32 / h as f32)) {
+                let c = eye.camera.map(|c| format!("\"{}\"", c.map(|v| format!("{v:.4}")).join(" ")));
+                if c != camera {
+                    stage.set("ReelCam", c.as_deref().unwrap_or("nil"));
+                    camera = c;
+                }
+                if eye.on != looped {
+                    stage.set("ReelLoop", &eye.on.to_string());
+                    looped = eye.on;
+                }
+                if let Some(t) = eye.seek {
+                    stage.set("ReelSeek", &format!("{t}"));
+                }
+                if eye.nudge != nudge {
+                    let call = match &eye.nudge {
+                        Some(n) => format!("{:?}, {:?}, {}, {}, {}, {}, {}, {}, {}", n.model, n.part, n.by[0], n.by[1], n.by[2], n.yaw, n.pivot[0], n.pivot[1], n.pivot[2]),
+                        None => String::new(),
+                    };
+                    stage.game.run_luau(Side::Client, &format!("if shared.ReelNudge then shared.ReelNudge({call}) end"));
+                    nudge = eye.nudge;
+                }
+                stage.lines = eye.lines;
+            }
             stage.frame();
             frames += 1;
             if since.elapsed() > Duration::from_secs(1) {
@@ -353,6 +471,26 @@ fn run(opts: Options, rx: Receiver<Cmd>, state: Arc<Mutex<State>>) {
                 let _ = r.send(Err(e));
             } else {
                 opening = Some((r, until));
+            }
+        }
+        if let Some((r, n)) = picture.take() {
+            let busy = stage.game.assets.busy() || stage.game.materials_busy();
+            if !stage.game.is_playing() {
+                let _ = r.send(Err("no film is open".into()));
+            } else if n <= 0 && (!busy || n < -600) {
+                let _ = r.send(stage.png());
+            } else {
+                picture = Some((r, n - 1));
+            }
+        }
+        if let Some((r, n, until)) = changing.take() {
+            // (what is still missing by then is reported as missing)
+            if stage.number("ReelVersion") as u64 >= n || Instant::now() > until {
+                let _ = r.send(Ok(()));
+            } else if !stage.game.is_playing() {
+                let _ = r.send(Err("the film was closed".into()));
+            } else {
+                changing = Some((r, n, until));
             }
         }
         for (level, line) in stage.game.account.poll() {

@@ -68,7 +68,7 @@ jobs:
         run: grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' out.txt > o.txt; bash tools/ci-report.sh apk o.txt
         env: { GH_TOKEN: "${{ github.token }}" }
       - uses: actions/upload-artifact@v4
-        with: { name: blockreel-apk, path: android/app/build/outputs/apk/*/*.apk }
+        with: { name: roblox-creator-apk, path: android/app/build/outputs/apk/*/*.apk }
   kotlin:
     # The app's own code, without the native library: quick.
     runs-on: ubuntu-24.04
@@ -89,7 +89,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: blockreel-apk, path: apk }
+        with: { name: roblox-creator-apk, path: apk }
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm

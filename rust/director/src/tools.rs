@@ -3,7 +3,7 @@
 //! would have been right.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -15,7 +15,7 @@ use crate::{
     library::{Access, AnimationEntry, Library, Query, CATEGORIES},
     model::*,
     net::{Assets, Http},
-    place, roblox, sets, validate,
+    roblox, sets, validate, view,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -66,13 +66,19 @@ impl Permissions {
 
 /// The running film in Rustudio's engine.
 pub trait Engine: Send + Sync {
-    /// Opens a place and waits until the film is ready.
-    fn open(&self, place: &[u8]) -> Result<(), String>;
+    /// Makes the running film show this project; returns once it does.
+    fn show(&self, project: &Project, lib: &Library, dir: &Path) -> Result<(), String>;
     /// Runs a chunk on the client and returns its result as JSON.
     fn luau(&self, code: &str) -> Result<Value, String>;
-    /// The picture at a time, as a PNG.
-    fn capture(&self, time: f32) -> Result<Vec<u8>, String>;
+    /// The film's picture at a time, as a PNG, and what a chunk run right
+    /// then returns.
+    fn capture(&self, time: f32, size: [u32; 2], probe: &str) -> Result<(Vec<u8>, Value), String>;
 }
+
+/// The film that everybody works on: runs a function on it.
+pub type Shared = Arc<dyn Fn(&mut dyn FnMut(&mut Project)) + Send + Sync>;
+/// Asks the user about a tool; the first argument is who wants it.
+pub type Approve = Arc<dyn Fn(u32, &str, &Value) -> bool + Send + Sync>;
 
 pub struct Studio {
     pub project: Project,
@@ -84,12 +90,15 @@ pub struct Studio {
     pub assets: Arc<dyn Assets>,
     pub engine: Option<Arc<dyn Engine>>,
     /// Asks the user about a tool under `Permission::Ask`.
-    pub approve: Option<Box<dyn Fn(&str, &Value) -> bool + Send>>,
-    /// Told of the project after every change a tool made.
-    pub changed: Option<Box<dyn Fn(&Project) + Send>>,
+    pub approve: Option<Approve>,
+    /// Set when others change the film too: `project` is then a working copy
+    /// that is brought together with theirs around every tool.
+    pub shared: Option<Shared>,
+    /// The project as last brought together.
+    base: Project,
+    /// Whose studio this is: 0 is the director, helpers count up.
+    pub agent: u32,
     pub finished: bool,
-    /// The engine shows the project as it is now.
-    opened: bool,
 }
 
 pub struct Tool {
@@ -160,6 +169,28 @@ fn cue_props() -> Value {
 fn effect_props() -> Value {
     json!({ "kind": { "type": "string", "enum": compile::EFFECTS }, "start": seconds("Seconds into the scene"), "duration": seconds("Length"), "at": spot(), "strength": { "type": "number", "minimum": 0, "maximum": 3 } })
 }
+fn xyz(about: &str) -> Value {
+    json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": about })
+}
+fn color() -> Value {
+    json!({ "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "minItems": 3, "maxItems": 3, "description": "RGB" })
+}
+fn material() -> Value {
+    json!({ "type": "string", "enum": sets::MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>() })
+}
+fn brick_props() -> Value {
+    json!({
+        "name": { "type": "string" },
+        "shape": { "type": "string", "enum": ["block", "ball", "cylinder", "wedge"], "description": "A cylinder stands upright, a wedge slopes up towards +Z" },
+        "at": xyz("Centre [x, y, z] from the object's origin; y 0 is the floor"),
+        "size": xyz("[width, height, depth] in studs; a person is 5 tall"),
+        "turn": xyz("Degrees around x, y and z"),
+        "color": color(), "material": material(),
+        "transparency": { "type": "number", "minimum": 0, "maximum": 1 },
+        "light": { "type": "number", "minimum": 0, "maximum": 60, "description": "How far it shines, in studs" },
+        "text": { "type": "string", "description": "Writing on its front (-Z) face" }
+    })
+}
 fn list(required: &[&str], props: Value) -> Value {
     json!({ "type": "array", "items": object(required, props) })
 }
@@ -196,6 +227,16 @@ pub const TOOLS: &[Tool] = &[
     Tool { name: "search_assets", group: Group::Network, about: "Search free Roblox models to dress a set with. Some need a sign-in to import.", schema: || object(&["query"], json!({ "query": { "type": "string" } })) },
     Tool { name: "import_model", group: Group::Network, about: "Bring a Roblox model into the project by asset id; place it with edit_place.", schema: || object(&["asset_id", "id"], json!({ "asset_id": { "type": "integer" }, "id": { "type": "string", "description": "A short name to refer to it by" } })) },
     Tool { name: "set_title", group: Group::Edit, about: "Name the film.", schema: || object(&["title"], json!({ "title": { "type": "string" } })) },
+    Tool {
+        name: "set_format",
+        group: Group::Edit,
+        about: "Choose the picture's shape, resolution and frame rate to suit the story.",
+        schema: || object(&["aspect"], json!({
+            "aspect": { "type": "string", "enum": ["16:9", "9:16", "1:1", "4:5", "4:3", "21:9"] },
+            "resolution": { "type": "integer", "enum": [720, 1080, 1440, 2160], "description": "The shorter side in pixels" },
+            "fps": { "type": "integer", "enum": [24, 30, 60] }
+        })),
+    },
     Tool {
         name: "create_character",
         group: Group::Edit,
@@ -240,9 +281,42 @@ pub const TOOLS: &[Tool] = &[
         name: "remove_event",
         group: Group::Edit,
         about: "Remove one entry of a scene by its list and index (as inspect_scene shows them), or a whole scene with list 'scene'.",
-        schema: || in_scene(&["list"], json!({ "list": { "type": "string", "enum": ["cast", "moves", "animations", "cameras", "dialogue", "sounds", "effects", "props", "scene"] }, "index": { "type": "integer", "minimum": 0 } })),
+        schema: || in_scene(&["list"], json!({ "list": { "type": "string", "enum": ["cast", "moves", "animations", "cameras", "dialogue", "sounds", "effects", "props", "objects", "scene"] }, "index": { "type": "integer", "minimum": 0 } })),
     },
     Tool { name: "edit_place", group: Group::Edit, about: "Put an imported model on a scene's set.", schema: || in_scene(&["model", "at"], json!({ "model": { "type": "string" }, "at": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "[x, y, z] in studs" }, "yaw": { "type": "number" } })) },
+    Tool {
+        name: "build_object",
+        group: Group::Edit,
+        about: "Build something the set doesn't have out of parts (a cake, a car, a throne), or replace one with the same id.",
+        schema: || in_scene(&["id", "at", "parts"], json!({
+            "id": { "type": "string", "description": "Short id: letters, digits and _" }, "name": { "type": "string" },
+            "at": xyz("Where its origin stands, [x, y, z] in studs; y 0 is the floor"),
+            "yaw": { "type": "number" }, "scale": { "type": "number" },
+            "solid": { "type": "boolean", "description": "People walk around it (the default)" },
+            "parts": list(&["at", "size"], brick_props())
+        })),
+    },
+    Tool {
+        name: "edit_object",
+        group: Group::Edit,
+        about: "Move, turn, resize, rename or remove an object built in a scene, without building it again.",
+        schema: || in_scene(&["id"], json!({
+            "id": { "type": "string" }, "at": xyz("Its new place"), "yaw": { "type": "number" }, "scale": { "type": "number" },
+            "color": color(), "material": material(), "name": { "type": "string" }, "remove": { "type": "boolean" }
+        })),
+    },
+    Tool { name: "inspect_set", group: Group::Read, about: "The parts a built-in set is made of, by key, with place, size and colour.", schema: || object(&["environment"], json!({ "environment": { "type": "string" } })) },
+    Tool {
+        name: "edit_set_part",
+        group: Group::Edit,
+        about: "Change one part of a built-in set, in every scene that plays there. Keys come from inspect_set.",
+        schema: || object(&["environment", "part"], json!({
+            "environment": { "type": "string" }, "part": { "type": "string", "description": "Such as Parts/12" },
+            "at": xyz("Its new centre"), "yaw": { "type": "number", "description": "Degrees turned from how the set has it" }, "scale": { "type": "number", "minimum": 0.05, "maximum": 20 },
+            "color": color(), "material": material(), "text": { "type": "string", "description": "For parts with writing" },
+            "hidden": { "type": "boolean" }, "reset": { "type": "boolean", "description": "Back to how the set has it" }
+        })),
+    },
     Tool { name: "check", group: Group::Read, about: "Everything that would stop the film from playing, and what could be better.", schema: || object(&[], json!({})) },
     Tool { name: "capture_preview", group: Group::Preview, about: "Render the film at a moment and report who is in frame.", schema: || in_scene(&["time"], json!({ "time": seconds("Seconds into the scene") })) },
     Tool { name: "run_luau", group: Group::Luau, about: "Run Luau in the playing film (client side) and get its return value.", schema: || object(&["code"], json!({ "code": { "type": "string" } })) },
@@ -306,9 +380,54 @@ pub fn brief(e: &AnimationEntry) -> Value {
     })
 }
 
+/// Copies the metadata of every animation used into the project.
+pub fn adopt_animations(project: &mut Project, library: &Library) {
+    let ids: Vec<u64> = project.scenes.iter().flat_map(|s| s.animations.iter().map(|a| a.animation_id)).collect();
+    for id in ids {
+        if project.animation(id).is_none() {
+            project.animations.extend(library.get(id).cloned());
+        }
+    }
+}
+
 impl Studio {
     pub fn new(project: Project, library: Library, dir: PathBuf, http: Arc<dyn Http>, assets: Arc<dyn Assets>) -> Self {
-        Studio { project, library, dir, permissions: Default::default(), http, assets, engine: None, approve: None, changed: None, finished: false, opened: false }
+        Studio { base: project.clone(), project, library, dir, permissions: Default::default(), http, assets, engine: None, approve: None, shared: None, agent: 0, finished: false }
+    }
+
+    /// Another pair of hands on the same shared film.
+    pub fn fork(&self, agent: u32) -> Studio {
+        Studio {
+            project: self.project.clone(),
+            library: self.library.clone(),
+            dir: self.dir.clone(),
+            permissions: self.permissions.clone(),
+            http: self.http.clone(),
+            assets: self.assets.clone(),
+            engine: self.engine.clone(),
+            approve: self.approve.clone(),
+            shared: self.shared.clone(),
+            base: self.base.clone(),
+            agent,
+            finished: false,
+        }
+    }
+
+    /// Brings this copy together with what everybody else did.
+    pub fn sync(&mut self) {
+        let Some(shared) = self.shared.clone() else { return };
+        let (base, mine) = (&mut self.base, &mut self.project);
+        shared(&mut |theirs| {
+            if theirs != base {
+                *theirs = view::merged(base, mine, theirs);
+            } else if mine != base {
+                *theirs = mine.clone();
+            } else {
+                return;
+            }
+            *mine = theirs.clone();
+            *base = theirs.clone();
+        });
     }
 
     /// Runs a tool, permission first.
@@ -318,6 +437,9 @@ impl Studio {
             .find(|t| t.name == name)
             .ok_or_else(|| format!("no tool called '{name}'; there is: {}", TOOLS.iter().map(|t| t.name).collect::<Vec<_>>().join(", ")))?;
         check_args(tool, args)?;
+        if self.agent != 0 && ["finish", "set_title", "set_format"].contains(&name) {
+            return Err(format!("{name} is for the director, not for a helper"));
+        }
         if tool.group == Group::Luau {
             check_luau(string(args, "code")?)?;
         }
@@ -325,18 +447,14 @@ impl Studio {
             Permission::Allow => {}
             Permission::Deny => return Err(format!("the user has turned {name} off")),
             Permission::Ask => {
-                if !self.approve.as_ref().is_some_and(|ask| ask(name, args)) {
+                if !self.approve.as_ref().is_some_and(|ask| ask(self.agent, name, args)) {
                     return Err(format!("the user didn't allow {name}"));
                 }
             }
         }
-        if tool.group == Group::Edit {
-            self.opened = false;
-        }
+        self.sync();
         let r = self.run(name, args);
-        if let (Group::Edit | Group::Network, Some(tell)) = (tool.group, &self.changed) {
-            tell(&self.project);
-        }
+        self.sync();
         r
     }
 
@@ -374,27 +492,27 @@ impl Studio {
 
     /// Copies the metadata of every animation used into the project.
     pub fn adopt_animations(&mut self) {
-        let ids: Vec<u64> = self.project.scenes.iter().flat_map(|s| s.animations.iter().map(|a| a.animation_id)).collect();
-        for id in ids {
-            if self.project.animation(id).is_none() {
-                if let Some(e) = self.library.get(id) {
-                    self.project.animations.push(e.clone());
-                }
-            }
-        }
+        adopt_animations(&mut self.project, &self.library);
     }
 
-    /// The film in the engine, rebuilt when the project changed.
+    /// Makes a change, and takes it back if it breaks a scene.
+    fn attempt(&mut self, change: impl FnOnce(&mut Project) -> Result<(), String>) -> Result<(), String> {
+        let before = self.project.clone();
+        let old = compile::compile(&before, &self.library).problems;
+        let r = change(&mut self.project).and_then(|_| {
+            let new: Vec<String> = compile::compile(&self.project, &self.library).problems.into_iter().filter(|p| !old.contains(p)).collect();
+            if new.is_empty() { Ok(()) } else { Err(new.join("\n")) }
+        });
+        if r.is_err() {
+            self.project = before;
+        }
+        r
+    }
+
+    /// The film in the engine, as it is now.
     fn opened(&mut self) -> Result<Arc<dyn Engine>, String> {
         let engine = self.engine.clone().ok_or("no engine is running here, so nothing can be shown")?;
-        if !self.opened {
-            let b = place::build(&self.project, &self.library, &self.dir)?;
-            if !b.compiled.problems.is_empty() {
-                return Err(format!("fix these first:\n{}", b.compiled.problems.join("\n")));
-            }
-            engine.open(&b.bytes)?;
-            self.opened = true;
-        }
+        engine.show(&self.project, &self.library, &self.dir)?;
         Ok(engine)
     }
 
@@ -422,6 +540,7 @@ impl Studio {
                 Some(id) => json!(self.project.scene(id).ok_or_else(|| format!("no scene '{id}'"))?).into(),
                 None => json!({
                     "title": self.project.title,
+                    "format": self.project.frame,
                     "characters": self.project.characters,
                     "models": self.project.models,
                     "scenes": self.project.scenes.iter().map(|s| json!({ "id": s.id, "title": s.title, "environment": s.environment, "duration": s.duration, "cast": s.cast.iter().map(|c| &c.character).collect::<Vec<_>>() })).collect::<Vec<_>>()
@@ -463,6 +582,22 @@ impl Studio {
                 self.project.title = string(args, "title")?.into();
                 json!({ "ok": true }).into()
             }
+            "set_format" => {
+                let mut f = self.project.frame.clone();
+                f.aspect = string(args, "aspect")?.into();
+                if f.ratio().is_none() {
+                    return Err(format!("'{}' is not a picture shape; use one like 16:9", f.aspect));
+                }
+                if let Some(r) = args["resolution"].as_u64() {
+                    f.resolution = r.clamp(360, 2160) as u32;
+                }
+                if let Some(r) = args["fps"].as_u64() {
+                    f.fps = r.clamp(12, 60) as u32;
+                }
+                let size = f.size();
+                self.project.frame = f;
+                json!({ "ok": true, "pixels": size, "fps": self.project.frame.fps }).into()
+            }
             "create_character" => {
                 let id = string(args, "id")?.to_string();
                 if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -491,13 +626,17 @@ impl Studio {
                 json!({ "ok": true, "character": id }).into()
             }
             "write_scene" => {
-                let s: Scene = parse(args)?;
+                let mut s: Scene = parse(args)?;
                 let id = s.id.clone();
                 if id.is_empty() {
                     return Err("a scene needs an id".into());
                 }
                 match self.project.scenes.iter_mut().find(|o| o.id == id) {
-                    Some(o) => *o = s,
+                    Some(o) => {
+                        // What stands in it was built with other tools.
+                        (s.objects, s.props) = (std::mem::take(&mut o.objects), std::mem::take(&mut o.props));
+                        *o = s
+                    }
                     None => self.project.scenes.push(s),
                 }
                 self.adopt_animations();
@@ -525,6 +664,90 @@ impl Studio {
             "add_sound" => self.add(args, |s| &mut s.sounds)?,
             "add_effect" => self.add(args, |s| &mut s.effects)?,
             "edit_place" => self.add(args, |s| &mut s.props)?,
+            "build_object" => {
+                let mut fields = args.clone();
+                fields.as_object_mut().unwrap().remove("scene");
+                let o: Object = parse(&fields)?;
+                let (scene, id, n) = (self.scene_mut(args)?.id.clone(), o.id.clone(), o.parts.len());
+                self.attempt(|p| {
+                    let list = &mut p.scene_mut(&scene).unwrap().objects;
+                    match list.iter_mut().find(|x| x.id == o.id) {
+                        Some(x) => *x = o,
+                        None => list.push(o),
+                    }
+                    Ok(())
+                })?;
+                let o = self.project.scene(&scene).unwrap().objects.iter().find(|o| o.id == id).unwrap();
+                let (c, s) = sets::bounds(&sets::object(o));
+                let short = |v: [f32; 3]| v.map(|v| (v * 10.0).round() / 10.0);
+                json!({ "ok": true, "object": id, "parts": n, "centre": short(c), "size": short(s) }).into()
+            }
+            "edit_object" => {
+                let (scene, id) = (self.scene_mut(args)?.id.clone(), string(args, "id")?.to_string());
+                let at: Option<[f32; 3]> = parse(&args["at"])?;
+                let (yaw, scale) = (args["yaw"].as_f64(), args["scale"].as_f64());
+                let look = view::Edit { color: parse(&args["color"])?, material: parse(&args["material"])?, name: parse(&args["name"])?, delete: args["remove"] == true, ..Default::default() };
+                let lib = &self.library;
+                let known = self.project.scene(&scene).unwrap().objects.iter().map(|o| o.id.clone()).collect::<Vec<_>>().join(", ");
+                let mut p = self.project.clone();
+                let o = p.scene_mut(&scene).unwrap().objects.iter_mut().find(|o| o.id == id).ok_or_else(|| format!("no object '{id}' in that scene; there is: {known}"))?;
+                o.at = at.unwrap_or(o.at);
+                o.yaw = yaw.map_or(o.yaw, |v| v as f32);
+                o.scale = scale.map_or(o.scale, |v| v as f32);
+                view::change(&mut p, lib, &scene, &format!("object:{id}"), 0.0, &look)?;
+                self.attempt(|q| {
+                    *q = p;
+                    Ok(())
+                })?;
+                json!({ "ok": true }).into()
+            }
+            "inspect_set" => {
+                let id = string(args, "environment")?;
+                let s = sets::of(&self.project, id).ok_or_else(|| format!("no built-in set '{id}'; there is: {}", sets::IDS.join(", ")))?;
+                let short = |v: [f32; 3]| v.map(|v| (v * 10.0).round() / 10.0);
+                json!({
+                    "walkable": s.bounds,
+                    "columns": ["key", "name", "centre", "size", "color", "material", "text"],
+                    "parts": s.pieces.iter().map(|p| {
+                        let mut row = vec![json!(p.key()), json!(p.name), json!(short(p.c)), json!(short(p.s)), json!(p.color), json!(sets::material_name(p.material))];
+                        row.extend(p.sign.as_ref().map(|s| json!(s.text)));
+                        json!(row)
+                    }).collect::<Vec<_>>()
+                })
+                .into()
+            }
+            "edit_set_part" => {
+                let (id, key) = (string(args, "environment")?.to_string(), string(args, "part")?.to_string());
+                let set = sets::build(&id).ok_or_else(|| format!("no built-in set '{id}'; there is: {}", sets::IDS.join(", ")))?;
+                if !set.pieces.iter().any(|p| p.key() == key) {
+                    return Err(format!("the {id} has no part '{key}'; inspect_set lists them"));
+                }
+                if let Some(m) = args["material"].as_str().filter(|m| sets::material(m).is_none()) {
+                    return Err(format!("no material called '{m}'"));
+                }
+                let mut fields = args.clone();
+                let f = fields.as_object_mut().unwrap();
+                f.retain(|k, _| !["environment", "part", "reset"].contains(&k.as_str()));
+                let change = json!(f);
+                let reset = args["reset"] == true;
+                self.attempt(|p| {
+                    let edits = p.set_edits.entry(id.clone()).or_default();
+                    if reset {
+                        edits.remove(&key);
+                    } else {
+                        let mut e = json!(edits.get(&key).cloned().unwrap_or_default());
+                        for (k, v) in change.as_object().unwrap() {
+                            e[k] = v.clone();
+                        }
+                        edits.insert(key.clone(), parse(&e)?);
+                    }
+                    if edits.is_empty() {
+                        p.set_edits.remove(&id);
+                    }
+                    Ok(())
+                })?;
+                json!({ "ok": true }).into()
+            }
             "remove_event" => {
                 let which = string(args, "list")?.to_string();
                 if which == "scene" {
@@ -550,6 +773,7 @@ impl Studio {
                     "sounds" => cut(&mut s.sounds, i)?,
                     "effects" => cut(&mut s.effects, i)?,
                     "props" => cut(&mut s.props, i)?,
+                    "objects" => cut(&mut s.objects, i)?,
                     other => return Err(format!("no list called '{other}'")),
                 }
                 json!({ "ok": true }).into()
@@ -557,24 +781,20 @@ impl Studio {
             "check" => json!(validate::check(&self.project, &self.library)).into(),
             "capture_preview" => {
                 let id = string(args, "scene")?;
-                let mut t = args["time"].as_f64().ok_or("time must be a number")? as f32;
-                let mut found = false;
-                for s in &self.project.scenes {
-                    if s.id == id {
-                        if t > s.duration {
-                            return Err(format!("scene '{id}' is {}s long", s.duration));
-                        }
-                        found = true;
-                        break;
-                    }
-                    t += s.duration;
+                let t = args["time"].as_f64().ok_or("time must be a number")? as f32;
+                let s = self.project.scene(id).ok_or_else(|| format!("no scene '{id}'"))?;
+                if t > s.duration {
+                    return Err(format!("scene '{id}' is {}s long", s.duration));
                 }
-                if !found {
-                    return Err(format!("no scene '{id}'"));
+                let bad = self.problems_of(id);
+                if !bad.is_empty() {
+                    return Err(format!("fix these first:\n{}", bad.join("\n")));
                 }
+                let from: f32 = self.project.scenes.iter().take_while(|s| s.id != id).map(|s| s.duration).sum();
+                let t = from + t;
+                let size = self.project.frame.at(540);
                 let engine = self.opened()?;
-                let png = engine.capture(t)?;
-                let seen = engine.luau(IN_FRAME)?;
+                let (png, seen) = engine.capture(t, size, IN_FRAME)?;
                 Outcome { value: json!({ "film_time": t, "in_frame": seen }), png: Some(png) }
             }
             "run_luau" => json!({ "result": self.opened()?.luau(string(args, "code")?)? }).into(),
@@ -604,7 +824,6 @@ impl Studio {
         std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| std::fs::write(&path, &bytes)).map_err(|e| format!("{}: {e}", path.display()))?;
         self.project.models.retain(|m| m.id != id);
         self.project.models.push(ImportedModel { id: id.into(), name: name.into(), file, asset_id, environment });
-        self.opened = false;
         Ok(self.project.models.last().unwrap())
     }
 }
@@ -678,7 +897,7 @@ pub mod tests {
         let mut s = studio(project());
         let code = json!({ "code": "return 1" });
         assert!(s.call("run_luau", &code).err().unwrap().contains("didn't allow"));
-        s.approve = Some(Box::new(|_, _| true));
+        s.approve = Some(Arc::new(|_, _, _| true));
         assert!(s.call("run_luau", &code).err().unwrap().contains("no engine"));
         assert!(s.call("run_luau", &json!({ "code": "game.HttpService:GetAsync('x')" })).err().unwrap().contains("HttpService"));
         s.permissions.0.insert(Group::Edit, Permission::Deny);
@@ -686,6 +905,62 @@ pub mod tests {
         assert!(!offered(&s.permissions).any(|t| t.name == "write_scene"));
         s.permissions.0.remove(&Group::Read);
         assert!(s.call("check", &json!({})).is_err(), "a group that isn't listed is off");
+    }
+
+    #[test]
+    fn things_are_built_and_changed() {
+        let mut s = studio(project());
+        let cake = json!({ "scene": "s1", "id": "cake", "at": [18, 0, 14], "parts": [{ "at": [0, 1, 0], "size": [3, 2, 3], "shape": "cylinder", "color": [240, 200, 210] }] });
+        let r = s.call("build_object", &cake).unwrap().value;
+        assert_eq!(r["size"], json!([3.0, 2.0, 3.0]));
+        let mut bad = cake.clone();
+        bad["parts"][0]["material"] = json!("Cheese");
+        assert!(s.call("build_object", &bad).err().unwrap().contains("Cheese"));
+        assert_eq!(s.project.scenes[0].objects[0].parts[0].material, "SmoothPlastic", "the bad one isn't kept");
+        s.call("edit_object", &json!({ "scene": "s1", "id": "cake", "scale": 2, "color": [1, 2, 3] })).unwrap();
+        let o = &s.project.scenes[0].objects[0];
+        assert_eq!((o.scale, o.parts[0].color, o.at), (2.0, [1, 2, 3], [18.0, 0.0, 14.0]));
+        // a scene written again keeps what stands in it
+        let mut again = serde_json::to_value(&s.project.scenes[0]).unwrap();
+        for k in ["props", "objects"] {
+            again.as_object_mut().unwrap().remove(k);
+        }
+        s.call("write_scene", &again).unwrap();
+        assert_eq!(s.project.scenes[0].objects.len(), 1);
+        s.call("edit_object", &json!({ "scene": "s1", "id": "cake", "remove": true })).unwrap();
+        assert!(s.project.scenes[0].objects.is_empty());
+
+        let parts = s.call("inspect_set", &json!({ "environment": "classroom" })).unwrap().value;
+        let key = parts["parts"][3][0].as_str().unwrap().to_string();
+        s.call("edit_set_part", &json!({ "environment": "classroom", "part": key, "color": [9, 8, 7] })).unwrap();
+        s.call("edit_set_part", &json!({ "environment": "classroom", "part": key, "scale": 0.5 })).unwrap();
+        let e = &s.project.set_edits["classroom"][&key];
+        assert_eq!((e.color, e.scale), (Some([9, 8, 7]), Some(0.5)));
+        s.call("edit_set_part", &json!({ "environment": "classroom", "part": key, "reset": true })).unwrap();
+        assert!(s.project.set_edits.is_empty());
+        assert!(s.call("edit_set_part", &json!({ "environment": "classroom", "part": "Parts/9999" })).is_err());
+
+        s.call("set_format", &json!({ "aspect": "9:16", "fps": 60 })).unwrap();
+        assert_eq!((s.project.frame.size(), s.project.frame.fps), ([1080, 1920], 60));
+        assert!(s.call("set_format", &json!({ "aspect": "round" })).is_err());
+    }
+
+    #[test]
+    fn two_studios_work_on_one_film() {
+        let film = Arc::new(std::sync::Mutex::new(project()));
+        let shared = film.clone();
+        let mut a = studio(project());
+        a.shared = Some(Arc::new(move |f| f(&mut shared.lock().unwrap())));
+        let mut b = a.fork(1);
+        a.call("set_title", &json!({ "title": "Ours" })).unwrap();
+        b.call("create_character", &json!({ "id": "zoe", "name": "Zoe" })).unwrap();
+        // someone else moves a thing meanwhile
+        film.lock().unwrap().scenes[0].duration = 20.0;
+        a.call("add_line", &json!({ "scene": "s1", "start": 6, "duration": 2, "text": "Hi" })).unwrap();
+        b.sync();
+        let f = film.lock().unwrap();
+        assert_eq!((f.title.as_str(), f.characters.len(), f.scenes[0].duration, f.scenes[0].dialogue.len()), ("Ours", 4, 20.0, 2));
+        assert_eq!((&a.project.title, &b.project), (&f.title, &*f));
     }
 
     #[test]

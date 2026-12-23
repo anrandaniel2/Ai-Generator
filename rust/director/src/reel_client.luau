@@ -1,5 +1,5 @@
 -- Performs the film: poses the cast, moves the camera, and shows lines,
--- sounds and effects for the current time. The host (BlockReel) drives it
+-- sounds and effects for the current time. The host (Roblox Creator) drives it
 -- through attributes of Workspace; on its own it plays from the start.
 --   ReelPlaying  boolean   running or paused
 --   ReelSeek     number    jump there (cleared when done)
@@ -7,6 +7,9 @@
 --   ReelReady    boolean   everyone and everything has loaded
 --   ReelOrbit    number    preview: degrees to turn around the subject
 --   ReelZoom     number    preview: distance factor
+--   ReelCam      string    look from here instead: position, a point, fov
+--   ReelLoop     bool      goes on at the end; whoever watches seeks back
+--   ReelVersion  number    the last change (`shared.ReelApply`) on show
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Http = game:GetService("HttpService")
@@ -73,7 +76,6 @@ end
 local speaker = label({ Size = UDim2.fromScale(0.6, 0.042), Position = UDim2.fromScale(0.2, 0.795), TextStrokeTransparency = 0.4, TextColor3 = Color3.fromRGB(255, 214, 102), ZIndex = 4 })
 local words = label({ Size = UDim2.fromScale(0.72, 0.085), Position = UDim2.fromScale(0.14, 0.84), TextStrokeTransparency = 0.3, ZIndex = 4, TextYAlignment = Enum.TextYAlignment.Top })
 local limit = Instance.new("UITextSizeConstraint")
-limit.MaxTextSize = 34
 limit.Parent = words
 local title = label({ Size = UDim2.fromScale(0.8, 0.12), Position = UDim2.fromScale(0.1, 0.16), ZIndex = 6, TextTransparency = 1 })
 local curtain = frame({ Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), ZIndex = 5 })
@@ -85,7 +87,12 @@ while workspace:GetAttribute("ReelCast") == nil do
 	task.wait(0.05)
 end
 local actors = {}
-for _, m in workspace:WaitForChild("Actors"):GetChildren() do
+local seen = {}
+local function whole(m)
+	seen[m] = seen[m] or os.clock()
+	return #m:GetDescendants() >= (m:GetAttribute("ReelParts") or 0) or os.clock() - seen[m] > 2
+end
+local function join(m)
 	local hum = m:FindFirstChildOfClass("Humanoid")
 	local root = m:FindFirstChild("HumanoidRootPart")
 	if hum and root then
@@ -109,6 +116,22 @@ for _, m in workspace:WaitForChild("Actors"):GetChildren() do
 		end
 	end
 end
+-- Who has come, and who is gone: the cast can change while a film is made.
+local function roster(first)
+	for _, m in workspace.Actors:GetChildren() do
+		local a = actors[m.Name]
+		if (not a or a.model ~= m) and (first or whole(m)) then
+			join(m)
+		end
+	end
+	for name, a in actors do
+		if a.model.Parent ~= workspace.Actors then
+			actors[name] = nil
+		end
+	end
+end
+workspace:WaitForChild("Actors")
+roster(true)
 
 -- Animations ---------------------------------------------------------------
 
@@ -162,6 +185,10 @@ local function track(actor, c)
 	if not t then
 		local a = Instance.new("Animation")
 		a.AnimationId = uri_of(c.id, c.upper)
+		-- (that can take a while: someone else may have been quicker)
+		if actor.tracks[key] then
+			return actor.tracks[key], key
+		end
 		t = actor.animator:LoadAnimation(a)
 		t.Priority = Enum.AnimationPriority[c.pri]
 		t.Looped = true
@@ -170,19 +197,42 @@ local function track(actor, c)
 	return t, key
 end
 
+-- A track for right now, or nil while it is fetched: a frame can't wait.
+local asked = {}
+local function at_hand(actor, c)
+	local key = c.id .. (c.upper and "u" or "") .. c.pri
+	local t = actor.tracks[key]
+	if not t then
+		local mine = asked[actor] or {}
+		asked[actor] = mine
+		if not mine[key] then
+			mine[key] = true
+			task.spawn(pcall, track, actor, c)
+		end
+	end
+	return t, key
+end
+
+local held = nil
 local function pose(actor, a, t, x0)
 	local px, pz = Lib.position(a.motion, t)
+	local turn = 0
+	if held and held.who == a.id then
+		px, pz, turn = px + held.by.X, pz + held.by.Z, math.rad(held.yaw)
+	end
 	local sit, seat = Lib.sitting(a.motion, t)
 	local y = actor.stand + (seat + actor.sit - actor.stand) * sit
-	actor.root.CFrame = CFrame.new(px + x0, y, pz) * CFrame.Angles(0, Lib.facing(a.motion, t), 0)
+	actor.root.CFrame = CFrame.new(px + x0, y, pz) * CFrame.Angles(0, Lib.facing(a.motion, t) + turn, 0)
 	local want = {}
 	for _, c in a.clips do
-		local tr, key = track(actor, c)
-		local len = tr.Length > 0 and tr.Length or c.len
-		local w, at = Lib.clip(c, a.motion, t, len)
-		-- the same clip twice in a scene shares a track: the live one wins
-		if w > 0.001 and (not want[key] or want[key][2] < w) then
-			want[key] = { tr, w, at }
+		local tr, key = at_hand(actor, c)
+		if tr then
+			local len = tr.Length > 0 and tr.Length or c.len
+			local w, at = Lib.clip(c, a.motion, t, len)
+			-- the same clip twice in a scene shares a track: the live one wins
+			if w > 0.001 and (not want[key] or want[key][2] < w) then
+				want[key] = { tr, w, at }
+			end
 		end
 	end
 	for key, tr in actor.tracks do
@@ -251,7 +301,7 @@ workspace:SetAttribute("ReelMissing", table.concat(lost, ","))
 
 -- Sounds -------------------------------------------------------------------
 
-for _, s in scenes do
+local function orchestra(s)
 	for _, c in s.sfx do
 		local snd = Instance.new("Sound")
 		snd.SoundId = c.id
@@ -260,6 +310,9 @@ for _, s in scenes do
 		snd.Parent = SoundService
 		c.sound = snd
 	end
+end
+for _, s in scenes do
+	orchestra(s)
 end
 
 local function sounds(scene, t, playing)
@@ -479,6 +532,12 @@ local function framed(scene, s, t, turn)
 		end
 	end
 	look -= Vector3.new(0, low, 0)
+	-- A tall picture is a narrow one: people need more room in it.
+	local view = camera.ViewportSize
+	local slim = math.clamp(1.35 / math.max(view.X / math.max(view.Y, 1), 0.3), 1, s.b and s.kind ~= "pan" and 1.9 or 1.45)
+	if slim > 1 and (s.b or s.dist > 6) and s.kind ~= "over_shoulder" then
+		pos = look + (pos - look) * slim
+	end
 	pos = Vector3.new(pos.X, math.max(pos.Y, 0.8), pos.Z)
 	-- Not through a wall.
 	local room = 1
@@ -541,9 +600,12 @@ local function enter(scene)
 	for _, m in workspace.Sets:GetChildren() do
 		local prop = string.match(m.Name, "^prop:([^:]+):")
 		if prop then
+			local here = prop == scene.id
 			for _, p in m:GetDescendants() do
 				if p:IsA("BasePart") then
-					p.LocalTransparencyModifier = prop == scene.id and 0 or 1
+					p.LocalTransparencyModifier = here and 0 or 1
+				elseif p:IsA("Light") or p:IsA("SurfaceGui") then
+					p.Enabled = here
 				end
 			end
 		end
@@ -572,6 +634,15 @@ local function overlay(scene, t, flash)
 			line = l
 		end
 	end
+	-- Sized for the picture's shorter side; higher up in a tall one, clear
+	-- of what phones put over the bottom of it.
+	local size = camera.ViewportSize
+	limit.MaxTextSize = math.max(12, math.round(math.min(size.X, size.Y) * 0.05))
+	local tall = size.Y > size.X * 1.1
+	words.Position = UDim2.fromScale(tall and 0.08 or 0.14, tall and 0.74 or 0.84)
+	words.Size = UDim2.fromScale(tall and 0.84 or 0.72, tall and 0.1 or 0.085)
+	speaker.Position = UDim2.fromScale(0.2, tall and 0.705 or 0.795)
+	speaker.Size = UDim2.fromScale(0.6, tall and 0.028 or 0.042)
 	words.Text = line and line.text or ""
 	speaker.Text = line and line.who or ""
 	-- transitions
@@ -610,13 +681,127 @@ if workspace:GetAttribute("ReelPlaying") == nil then
 	workspace:SetAttribute("ReelPlaying", true)
 end
 
+-- Changes while the film is made ----------------------------------------------
+
+-- Holds a thing somewhere else until it is put down: `ReelNudge()` lets go.
+function shared.ReelNudge(model, part, x, y, z, yaw, px, py, pz)
+	if not model then
+		for p, was in held and held.parts or {} do
+			p.CFrame = was
+		end
+		held = nil
+		return
+	end
+	local d = Vector3.new(x, y, z)
+	if model == "" then
+		held = { who = part, by = d, yaw = yaw }
+		return
+	end
+	local key = model .. "|" .. part
+	if not held or held.key ~= key then
+		held = { key = key, parts = {} }
+		local m = workspace.Sets:FindFirstChild(model)
+		for _, p in m and m:GetDescendants() or {} do
+			if p:IsA("BasePart") and (part == "" or p:GetAttribute("k") == part) then
+				held.parts[p] = p.CFrame
+			end
+		end
+	end
+	local pivot = CFrame.new(px, py, pz)
+	local to = CFrame.new(px + x, py + y, pz + z) * CFrame.Angles(0, math.rad(yaw), 0)
+	for p, was in held.parts do
+		p.CFrame = to * pivot:ToObjectSpace(was)
+	end
+end
+
+local fresh = 0
+workspace.Sets.DescendantAdded:Connect(function()
+	shown = nil
+end)
+
+-- The film as it is now, from `live.rs`; a scene given as `same` hasn't
+-- changed.
+function shared.ReelApply(text)
+	local job = Http:JSONDecode(text)
+	for id, c in job.clips do
+		clips[id] = c
+	end
+	reel.Title.Value = job.title
+	local old, new = {}, {}
+	for _, s in scenes do
+		old[s.id] = s
+	end
+	for i, s in job.scenes do
+		local was = s.same and old[s.same]
+		if was then
+			was.t0 = s.t0
+			old[s.same] = nil
+			new[i] = was
+		else
+			for _, a in s.actors do
+				Lib.prepare(a.motion)
+			end
+			orchestra(s)
+			new[i] = s
+		end
+	end
+	for _, s in old do
+		for _, c in s.sfx do
+			c.sound:Destroy()
+		end
+		for _, e in s.fx do
+			if rigs[e] then
+				rigs[e].box:Destroy()
+				rigs[e] = nil
+			end
+		end
+	end
+	scenes = new
+	total = 0
+	for _, s in scenes do
+		total = math.max(total, s.t0 + s.dur)
+	end
+	time = math.min(time, total)
+	workspace:SetAttribute("ReelLength", total)
+	shown, held = nil, nil
+	fresh = job.n
+	-- Shown in full once everybody is here and can move.
+	task.spawn(function()
+		local late = os.clock() + 45
+		for _, s in scenes do
+			for _, a in s.actors do
+				while not actors[a.id] and os.clock() < late and fresh == job.n do
+					task.wait(0.05)
+				end
+				for _, c in a.clips do
+					if actors[a.id] and fresh == job.n then
+						local ok, t = pcall(track, actors[a.id], c)
+						while ok and t.Length == 0 and os.clock() < late and fresh == job.n do
+							task.wait(0.05)
+						end
+					end
+				end
+			end
+		end
+		if fresh == job.n then
+			workspace:SetAttribute("ReelVersion", job.n)
+		end
+	end)
+end
+
 local function show(t, playing)
+	roster()
 	local scene = scenes[#scenes]
 	for _, s in scenes do
 		if t < s.t0 + s.dur then
 			scene = s
 			break
 		end
+	end
+	if not scene then
+		-- (nothing has been written yet)
+		gui.Enabled = false
+		return
 	end
 	if not scene then
 		return
@@ -641,8 +826,16 @@ local function show(t, playing)
 	if shot then
 		pos, look, fov = view(scene, shot, lt)
 	end
+	local free = workspace:GetAttribute("ReelCam")
+	if free then
+		local n = string.split(free, " ")
+		pos = Vector3.new(tonumber(n[1]), tonumber(n[2]), tonumber(n[3]))
+		look = Vector3.new(tonumber(n[4]), tonumber(n[5]), tonumber(n[6]))
+		fov = tonumber(n[7])
+	end
+	gui.Enabled = not free
 	local shake, flash = effects(scene, lt, look)
-	if shake > 0 then
+	if shake > 0 and not free then
 		pos += Vector3.new(math.noise(lt * 14, 1), math.noise(lt * 14, 5), math.noise(lt * 14, 9)) * 0.7 * shake
 	end
 	-- Someone the camera brushes past isn't in the picture, unless the shot
@@ -651,7 +844,7 @@ local function show(t, playing)
 		local actor = actors[a.id]
 		local wanted = shot and (shot.a.c == a.id or shot.b and shot.b.c == a.id)
 		if actor and actor.head then
-			local near = not wanted and (actor.head.Position - pos).Magnitude < 5
+			local near = not free and not wanted and (actor.head.Position - pos).Magnitude < 5
 			if near ~= actor.near then
 				actor.near = near
 				for _, p in actor.parts do
@@ -689,7 +882,11 @@ RunService:BindToRenderStep("Reel", Enum.RenderPriority.Last.Value, function(dt)
 		end
 	elseif playing then
 		time += dt * (workspace:GetAttribute("ReelRate") or 1)
-		if time >= total then
+		if total == 0 then
+			time = 0
+		elseif time >= total and workspace:GetAttribute("ReelLoop") then
+			time = total
+		elseif time >= total then
 			time = total
 			playing = false
 			workspace:SetAttribute("ReelPlaying", false)

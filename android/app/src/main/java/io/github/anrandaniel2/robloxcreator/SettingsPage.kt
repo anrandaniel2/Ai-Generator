@@ -1,4 +1,4 @@
-package io.github.anrandaniel2.blockreel
+package io.github.anrandaniel2.robloxcreator
 
 import android.content.Intent
 import android.net.Uri
@@ -59,7 +59,7 @@ fun SettingsPage(s: Studio) {
                 TextButton({ s.work { api("sign_in.cancel") } }) { Text("Cancel") }
             }
             else -> {
-                Quiet("Optional. Opens animations and models your account may use. BlockReel never sees your password.")
+                Quiet("Optional. Opens animations and models your account may use. Roblox Creator never sees your password.")
                 Button({ s.work { api("sign_in") } }, enabled = s.phase !in listOf("", "starting", "installing")) { Text("Sign in with a code") }
             }
         }
@@ -89,7 +89,7 @@ fun SettingsPage(s: Studio) {
 
         HorizontalDivider()
         Heading("About")
-        Quiet("BlockReel is free software under the GNU GPL version 3. Its engine is Rustudio, by the Rustudio contributors, also under GPL-3.0. It isn't made or endorsed by Roblox or NVIDIA.")
+        Quiet("Roblox Creator is free software under the GNU GPL version 3. Its engine is Rustudio, by the Rustudio contributors, also under GPL-3.0. It isn't made or endorsed by Roblox or NVIDIA.")
         Row {
             TextButton({ browse("https://github.com/anrandaniel2/Ai-Generator") }) { Text("Source code") }
             TextButton({ browse("https://github.com/rustudio-org/rustudio") }) { Text("Rustudio") }

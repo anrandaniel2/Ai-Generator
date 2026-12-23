@@ -1,4 +1,4 @@
-//! The functions of `io.github.anrandaniel2.blockreel.Native`. Text crosses
+//! The functions of `io.github.anrandaniel2.robloxcreator.Native`. Text crosses
 //! as UTF-8 bytes. A panic becomes an error the app can show.
 
 use std::ffi::c_void;
@@ -61,7 +61,7 @@ unsafe fn answer(env: *mut JNIEnv, f: impl FnOnce() -> Result<Value, String>) ->
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_github_anrandaniel2_blockreel_Native_start(env: *mut JNIEnv, _: jclass, activity: jobject, files: jbyteArray, cache: jbyteArray, resources: jbyteArray) -> jbyteArray {
+pub unsafe extern "C" fn Java_io_github_anrandaniel2_robloxcreator_Native_start(env: *mut JNIEnv, _: jclass, activity: jobject, files: jbyteArray, cache: jbyteArray, resources: jbyteArray) -> jbyteArray {
     let path = |a| PathBuf::from(String::from_utf8_lossy(&read(env, a)).into_owned());
     let (files, cache, resources) = (path(files), path(cache), path(resources));
     let mut vm = std::ptr::null_mut();
@@ -82,7 +82,7 @@ pub unsafe extern "C" fn Java_io_github_anrandaniel2_blockreel_Native_start(env:
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_github_anrandaniel2_blockreel_Native_call(env: *mut JNIEnv, _: jclass, op: jbyteArray, args: jbyteArray) -> jbyteArray {
+pub unsafe extern "C" fn Java_io_github_anrandaniel2_robloxcreator_Native_call(env: *mut JNIEnv, _: jclass, op: jbyteArray, args: jbyteArray) -> jbyteArray {
     let (op, args) = (read(env, op), read(env, args));
     answer(env, || app()?.call(&String::from_utf8_lossy(&op), &serde_json::from_slice(&args).map_err(|e| e.to_string())?))
 }
@@ -105,7 +105,7 @@ impl HasDisplayHandle for Window {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_github_anrandaniel2_blockreel_Native_attach(env: *mut JNIEnv, _: jclass, surface: jobject, w: jint, h: jint) -> jbyteArray {
+pub unsafe extern "C" fn Java_io_github_anrandaniel2_robloxcreator_Native_attach(env: *mut JNIEnv, _: jclass, surface: jobject, w: jint, h: jint) -> jbyteArray {
     let window = NativeWindow::from_surface(env.cast(), surface.cast());
     answer(env, || {
         let window = window.ok_or("the window is gone")?;
@@ -116,7 +116,7 @@ pub unsafe extern "C" fn Java_io_github_anrandaniel2_blockreel_Native_attach(env
 
 /// Returns when the surface is no longer drawn to.
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_github_anrandaniel2_blockreel_Native_detach(env: *mut JNIEnv, _: jclass) -> jbyteArray {
+pub unsafe extern "C" fn Java_io_github_anrandaniel2_robloxcreator_Native_detach(env: *mut JNIEnv, _: jclass) -> jbyteArray {
     answer(env, || {
         engine()?.detach();
         Ok(Value::Null)
@@ -125,7 +125,7 @@ pub unsafe extern "C" fn Java_io_github_anrandaniel2_blockreel_Native_detach(env
 
 /// Draws export frame `n` into the encoder's planes (direct buffers).
 #[no_mangle]
-pub unsafe extern "C" fn Java_io_github_anrandaniel2_blockreel_Native_frame(
+pub unsafe extern "C" fn Java_io_github_anrandaniel2_robloxcreator_Native_frame(
     env: *mut JNIEnv,
     _: jclass,
     n: jint,

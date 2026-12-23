@@ -1,4 +1,4 @@
-package io.github.anrandaniel2.blockreel
+package io.github.anrandaniel2.robloxcreator
 
 import android.app.Activity
 import android.view.Surface
@@ -16,7 +16,7 @@ class Refused(message: String) : Exception(message)
 /** The Rust library (rust/android). JSON in and out, as UTF-8. */
 object Native {
     init {
-        System.loadLibrary("blockreel")
+        System.loadLibrary("robloxcreator")
     }
 
     @JvmStatic external fun start(activity: Activity, files: ByteArray, cache: ByteArray, resources: ByteArray): ByteArray

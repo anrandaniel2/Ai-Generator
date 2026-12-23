@@ -1,6 +1,8 @@
 //! The Animation Director: a NIM model given the story and the tools, kept at
 //! it until the film passes its checks.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -9,9 +11,12 @@ use serde_json::{json, Value};
 use crate::{
     mcp::{Rustudio, PREFIX},
     net::Http,
-    tools::{offered, Studio},
+    tools::{offered, Group, Studio},
     validate,
 };
+
+/// Services that speak the same chat API, to choose from in the settings.
+pub const PROVIDERS: &[(&str, &str, &str)] = &[("nvidia", "NVIDIA NIM", NIM_URL), ("openrouter", "OpenRouter", "https://openrouter.ai/api/v1")];
 
 pub const NIM_URL: &str = "https://integrate.api.nvidia.com/v1";
 /// Lists tool use, vision and a long context in NVIDIA's catalogue.
@@ -20,17 +25,31 @@ pub const DEFAULT_MODEL: &str = "moonshotai/kimi-k3.1-pro";
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// What the service is called, for messages.
+    pub service: String,
     pub url: String,
     pub key: String,
     pub model: String,
     /// Send preview pictures to the model.
     pub vision: bool,
     pub max_turns: usize,
+    /// Work can be handed to helpers.
+    pub helpers: Option<Helpers>,
+}
+
+/// Agents the director hands parts of the film to; they work side by side.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Helpers {
+    /// The model they run on, which may be another one or another service.
+    pub config: Box<Config>,
+    /// They may change the film; otherwise they only look things up.
+    pub act: bool,
+    pub at_once: usize,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { url: NIM_URL.into(), key: String::new(), model: DEFAULT_MODEL.into(), vision: true, max_turns: 60 }
+        Config { service: "NVIDIA NIM".into(), url: NIM_URL.into(), key: String::new(), model: DEFAULT_MODEL.into(), vision: true, max_turns: 60, helpers: None }
     }
 }
 
@@ -41,6 +60,9 @@ pub enum Event {
     Calls { tool: String, args: Value },
     Answered { tool: String, ok: bool, text: String },
     Waiting { why: String },
+    /// A helper begins, and what it hands back.
+    Began { title: String, task: String, model: String },
+    Ended { ok: bool, text: String },
     Done { problems: Vec<String>, notes: Vec<String> },
 }
 
@@ -53,6 +75,15 @@ How to work:
 4. Write each scene with write_scene. Fix every problem it reports.
 5. Look at a few moments with capture_preview if it is offered. Fix what is wrong: someone out of frame, a back to the camera, an empty shot.
 6. Call check, then finish.
+
+Before the first scene, choose the picture with set_format: 16:9 for most films, 9:16 for something short and personal that will be watched on a phone, 21:9 for an epic, 1:1 or 4:5 for a post. 1080 is right unless there is a reason for more; 24 frames a second feels like cinema, 30 like television, 60 suits fast action.
+
+The person watches the film come together in a 3D view while you work, and may move or change things themselves. Their changes are deliberate: keep them, and look with inspect_scene before you write a scene again.
+
+Building:
+- When the story needs something the set doesn't have (a cake, a car, a throne, a campfire), make it with build_object: 5 to 40 simple parts in believable colours and materials, each a sensible size next to a 5 stud person. Parts that touch should overlap by 0.05 rather than share a face. Keep walkways free.
+- Change the set itself with edit_set_part (inspect_set lists its parts): repaint a wall, write on the board, hide a desk.
+- Write a scene first, then build what stands in it.
 
 Rules of the stage:
 - A character does one full-body animation at a time. A walk made with moves gets its walk cycle by itself; add an animation for it only to change its style. While someone sits or walks, other animations play on their upper body.
@@ -73,12 +104,23 @@ Rules of time:
 Example. "The boy enters the classroom, everyone laughs at him, and he slowly walks toward an empty seat."
 Boy starts at 'door' of the classroom; others at seat marks, one seat left empty. Wide static shot from the back as he comes in; the others turn to face him. Search 'laughing' and put a result on three of them, staggered. Close shot of the boy; search 'sad' for a short beat. Then he moves to the empty seat over a long duration, so slowly; follow shot; close shot as he sits; fade out."#;
 
+const HANDING_OVER: &str = r#"
+
+Helpers:
+- delegate hands one self-contained part of the work to a helper with the same tools. Calls to it in one answer run at the same time, so use it for work that divides: one helper a scene once the characters exist, one to find animations for a list of feelings, one to build an elaborate object.
+- A helper knows only what you write in 'task'. Give it the scene's id, who is in it, what happens and when, the mood, and what to report back. Never give two helpers the same scene.
+- Check what they hand back; you are responsible for the whole film."#;
+
+const HELPER: &str = r#"
+
+You are one of several helpers. Others work on the same film at the same time: do only the task you are given, touch no other scene and no other character, and don't change the title or the format. When you are done, answer without calling a tool: two or three sentences on what you made, with the ids that matter."#;
+
 fn trim(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { s.chars().take(n).collect::<String>() + "…" }
 }
 
 /// One request, patient with rate limits and hiccups.
-fn chat(http: &dyn Http, cfg: &Config, body: &Value, on: &mut dyn FnMut(Event) -> bool) -> Result<Value, String> {
+fn chat(http: &dyn Http, cfg: &Config, body: &Value, on: &dyn Fn(Event) -> bool) -> Result<Value, String> {
     let auth = format!("Bearer {}", cfg.key);
     let url = format!("{}/chat/completions", cfg.url.trim_end_matches('/'));
     let mut last = String::new();
@@ -92,53 +134,101 @@ fn chat(http: &dyn Http, cfg: &Config, body: &Value, on: &mut dyn FnMut(Event) -
         let r = match http.post(&url, &[("Authorization", &auth), ("Accept", "application/json")], body) {
             Ok(r) => r,
             Err(e) => {
-                last = format!("NVIDIA NIM can't be reached ({e})");
+                last = format!("{} can't be reached ({e})", cfg.service);
                 continue;
             }
         };
         match r.status {
             200 => return r.json(),
-            401 | 403 => return Err("NVIDIA NIM refused the API key. Check it in Settings.".into()),
-            404 => return Err(format!("NVIDIA NIM has no model called '{}' for this key", cfg.model)),
-            408 | 429 | 500..=599 => last = format!("NVIDIA NIM is busy (HTTP {})", r.status),
+            401 | 403 => return Err(format!("{} refused the API key. Check it in Settings.", cfg.service)),
+            404 => return Err(format!("{} has no model called '{}' for this key", cfg.service, cfg.model)),
+            408 | 429 | 500..=599 => last = format!("{} is busy (HTTP {})", cfg.service, r.status),
             s => {
                 let why = r.json().ok().and_then(|v| v["detail"].as_str().or(v["error"]["message"].as_str()).map(str::to_string));
-                return Err(format!("NVIDIA NIM: HTTP {s} {}", trim(&why.unwrap_or_else(|| String::from_utf8_lossy(&r.body).into()), 300)));
+                return Err(format!("{}: HTTP {s} {}", cfg.service, trim(&why.unwrap_or_else(|| String::from_utf8_lossy(&r.body).into()), 300)));
             }
         }
     }
     Err(last)
 }
 
-/// Directs the story into `studio.project`. `on` hears each step and returns
-/// false to stop. The project keeps whatever was done so far either way.
-pub fn direct(cfg: &Config, studio: &mut Studio, rustudio: Option<&Rustudio>, story: &str, on: &mut dyn FnMut(Event) -> bool) -> Result<(), String> {
+/// Hears each step with the number of the agent that takes it, and answers
+/// false to stop that agent. 0 is the director.
+pub type Hear<'a> = &'a (dyn Fn(u32, Event) -> bool + Sync);
+
+/// What all agents of a run have in common.
+struct Run<'a> {
+    rustudio: Option<&'a Rustudio>,
+    on: Hear<'a>,
+    /// Numbers handed out to helpers so far.
+    made: AtomicU32,
+}
+
+const DELEGATE: &str = "delegate";
+
+/// Directs the story into `studio.project`. The project keeps whatever was
+/// done so far whether or not it ends well.
+pub fn direct(cfg: &Config, studio: &mut Studio, rustudio: Option<&Rustudio>, story: &str, on: Hear) -> Result<(), String> {
     if cfg.key.trim().is_empty() {
-        return Err("Add your NVIDIA API key in Settings first.".into());
+        return Err(format!("Add your {} API key in Settings first.", cfg.service));
     }
     if story.trim().is_empty() {
         return Err("Write a story first.".into());
     }
-    let http = studio.http.clone();
-    studio.finished = false;
-    studio.project.story = story.to_string();
-    let mut tools: Vec<Value> = offered(&studio.permissions)
-        .filter(|t| studio.engine.is_some() || !["capture_preview", "run_luau"].contains(&t.name))
-        .map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.about, "parameters": t.schema() } }))
-        .collect();
-    if let Some(r) = rustudio {
-        tools.extend(r.tools(&*http)?);
+    if studio.shared.is_none() && cfg.helpers.is_some() {
+        let film = Arc::new(Mutex::new(studio.project.clone()));
+        studio.shared = Some(Arc::new(move |f| f(&mut film.lock().unwrap_or_else(|e| e.into_inner()))));
     }
+    studio.finished = false;
+    studio.sync();
+    studio.project.story = story.to_string();
     let mut task = format!("The story:\n\n{}", story.trim());
     if !studio.project.scenes.is_empty() || !studio.project.characters.is_empty() {
         task += "\n\nThe project already has work in it; look at it with inspect_scene and keep the characters as they are.";
     }
-    let mut messages = vec![json!({ "role": "system", "content": BRIEF }), json!({ "role": "user", "content": task })];
+    let run = Run { rustudio, on, made: AtomicU32::new(0) };
+    turns(&run, cfg, studio, &task)?;
+    studio.sync();
+    let r = validate::check(&studio.project, &studio.library);
+    let playable = r.problems.is_empty();
+    let first = r.problems.first().cloned();
+    on(0, Event::Done { problems: r.problems, notes: r.notes });
+    if playable { Ok(()) } else { Err(format!("The director stopped before the film was playable: {}", first.unwrap())) }
+}
+
+/// One agent at its task until it is done; returns its last words.
+fn turns(run: &Run, cfg: &Config, studio: &mut Studio, task: &str) -> Result<String, String> {
+    let me = studio.agent;
+    let on = |e: Event| (run.on)(me, e);
+    let http = studio.http.clone();
+    let lead = me == 0;
+    let helpers = cfg.helpers.as_ref().filter(|_| lead);
+    let mut tools: Vec<Value> = offered(&studio.permissions)
+        .filter(|t| studio.engine.is_some() || !["capture_preview", "run_luau"].contains(&t.name))
+        .filter(|t| lead || !["finish", "set_title", "set_format"].contains(&t.name))
+        .map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.about, "parameters": t.schema() } }))
+        .collect();
+    if helpers.is_some() {
+        tools.push(json!({ "type": "function", "function": {
+            "name": DELEGATE,
+            "description": "Give a self-contained part of the work to a helper and get its report. Several calls in one answer run at the same time.",
+            "parameters": { "type": "object", "required": ["title", "task"], "additionalProperties": false, "properties": {
+                "title": { "type": "string", "description": "Three to six words for the person watching" },
+                "task": { "type": "string", "description": "Everything the helper needs to know" }
+            } }
+        } }));
+    }
+    if let (Some(r), true) = (run.rustudio, lead) {
+        tools.extend(r.tools(&*http)?);
+    }
+    let brief = format!("{BRIEF}{}", if !lead { HELPER } else if helpers.is_some() { HANDING_OVER } else { "" });
+    let mut messages = vec![json!({ "role": "system", "content": brief }), json!({ "role": "user", "content": task })];
     let mut vision = cfg.vision;
     let mut nudges = 0;
+    let mut last = String::new();
     for _ in 0..cfg.max_turns {
         let body = json!({ "model": cfg.model, "messages": messages, "tools": tools, "tool_choice": "auto", "temperature": 0.6, "max_tokens": 16384 });
-        let reply = match chat(&*http, cfg, &body, on) {
+        let reply = match chat(&*http, cfg, &body, &on) {
             // A model that can't take pictures says so with a 400: go on
             // without them.
             Err(e) if vision && e.contains("HTTP 4") && messages.iter().any(has_picture) => {
@@ -150,9 +240,10 @@ pub fn direct(cfg: &Config, studio: &mut Studio, rustudio: Option<&Rustudio>, st
         };
         let msg = reply["choices"][0]["message"].clone();
         if msg.is_null() {
-            return Err("NVIDIA NIM sent an empty answer".into());
+            return Err(format!("{} sent an empty answer", cfg.service));
         }
         if let Some(t) = msg["content"].as_str().filter(|t| !t.trim().is_empty()) {
+            last = trim(t.trim(), 4000);
             if !on(Event::Says { text: trim(t.trim(), 600) }) {
                 return Err("stopped".into());
             }
@@ -164,27 +255,38 @@ pub fn direct(cfg: &Config, studio: &mut Studio, rustudio: Option<&Rustudio>, st
         }
         messages.push(keep);
         if calls.is_empty() {
-            if studio.finished {
-                break;
+            if studio.finished || !lead {
+                return Ok(last);
             }
             nudges += 1;
             if nudges > 3 {
                 break;
             }
+            studio.sync();
             let report = validate::check(&studio.project, &studio.library);
             messages.push(json!({ "role": "user", "content": if report.problems.is_empty() { "The film is playable. Call finish, or improve it first.".to_string() } else { format!("The film isn't done. Use the tools to fix:\n{}", report.problems.join("\n")) } }));
             continue;
         }
         let mut pictures = Vec::new();
-        for c in &calls {
+        let mut answers: Vec<Option<Result<String, String>>> = calls.iter().map(|_| None).collect();
+        let mut handed = Vec::new();
+        for (i, c) in calls.iter().enumerate() {
             let name = c["function"]["name"].as_str().unwrap_or("").to_string();
             let raw = c["function"]["arguments"].as_str().map(str::to_string).unwrap_or_else(|| c["function"]["arguments"].to_string());
             let args: Result<Value, String> = if raw.trim().is_empty() { Ok(json!({})) } else { serde_json::from_str(&raw).map_err(|e| format!("the arguments aren't valid JSON: {e}")) };
+            if name == DELEGATE && helpers.is_some() {
+                match args.as_ref().map(|a| (a["title"].as_str(), a["task"].as_str())) {
+                    Ok((title, Some(task))) if !task.trim().is_empty() => handed.push((i, title.unwrap_or("Helper").to_string(), task.to_string())),
+                    Ok(_) => answers[i] = Some(Err("a helper needs a 'task'".into())),
+                    Err(e) => answers[i] = Some(Err(e.clone())),
+                }
+                continue;
+            }
             if !on(Event::Calls { tool: name.clone(), args: args.clone().unwrap_or(Value::Null) }) {
                 return Err("stopped".into());
             }
             let result = args.and_then(|a| {
-                if let (Some(r), true) = (rustudio, name.starts_with(PREFIX)) {
+                if let (Some(r), true) = (run.rustudio, name.starts_with(PREFIX)) {
                     return r.call(&*http, &name, &a);
                 }
                 let o = studio.call(&name, &a)?;
@@ -193,11 +295,54 @@ pub fn direct(cfg: &Config, studio: &mut Studio, rustudio: Option<&Rustudio>, st
                 }
                 Ok(o.value.to_string())
             });
-            let (ok, text) = match result {
-                Ok(t) => (true, t),
+            let (ok, text) = match &result {
+                Ok(t) => (true, t.clone()),
                 Err(e) => (false, format!("error: {e}")),
             };
             on(Event::Answered { tool: name, ok, text: trim(&text, 400) });
+            answers[i] = Some(result);
+        }
+        if let Some(h) = helpers {
+            studio.sync();
+            for group in handed.chunks(h.at_once.clamp(1, 8)) {
+                let (whole, lib) = (&*studio, Mutex::new(Vec::new()));
+                let done: Vec<(usize, Result<String, String>)> = std::thread::scope(|s| {
+                    let jobs: Vec<_> = group
+                        .iter()
+                        .map(|(i, title, task)| {
+                            let mut st = whole.fork(run.made.fetch_add(1, Ordering::SeqCst) + 1);
+                            let lib = &lib;
+                            let work = move || {
+                                let r = help(run, h, &mut st, title, task);
+                                // What it found online is there for everyone.
+                                lib.lock().unwrap_or_else(|e| e.into_inner()).append(&mut st.library.entries);
+                                (*i, r)
+                            };
+                            std::thread::Builder::new().name("reel-helper".into()).stack_size(8 << 20).spawn_scoped(s, work)
+                        })
+                        .collect();
+                    jobs.into_iter()
+                        .zip(group)
+                        .map(|(j, g)| match j {
+                            Ok(j) => j.join().unwrap_or((g.0, Err("the helper crashed".into()))),
+                            Err(e) => (g.0, Err(e.to_string())),
+                        })
+                        .collect()
+                });
+                for e in lib.into_inner().unwrap_or_else(|e| e.into_inner()) {
+                    if studio.library.get(e.id).is_none() {
+                        studio.library.merge(e);
+                    }
+                }
+                done.into_iter().for_each(|(i, r)| answers[i] = Some(r));
+                studio.sync();
+            }
+        }
+        for (c, a) in calls.iter().zip(answers) {
+            let text = match a.unwrap_or_else(|| Err("not done".into())) {
+                Ok(t) => t,
+                Err(e) => format!("error: {e}"),
+            };
             messages.push(json!({ "role": "tool", "tool_call_id": c["id"], "content": trim(&text, 24000) }));
         }
         if vision && !pictures.is_empty() {
@@ -215,11 +360,25 @@ pub fn direct(cfg: &Config, studio: &mut Studio, rustudio: Option<&Rustudio>, st
             break;
         }
     }
-    let r = validate::check(&studio.project, &studio.library);
-    let playable = r.problems.is_empty();
-    let first = r.problems.first().cloned();
-    on(Event::Done { problems: r.problems, notes: r.notes });
-    if playable { Ok(()) } else { Err(format!("The director stopped before the film was playable: {}", first.unwrap())) }
+    if lead { Ok(last) } else { Err(format!("ran out of turns. {last}")) }
+}
+
+/// A helper from its first step to its report.
+fn help(run: &Run, h: &Helpers, st: &mut Studio, title: &str, task: &str) -> Result<String, String> {
+    let me = st.agent;
+    let cfg = Config { max_turns: h.config.max_turns.min(30), helpers: None, ..(*h.config).clone() };
+    if !h.act {
+        st.permissions.0.retain(|g, _| matches!(g, Group::Read | Group::Network | Group::Preview));
+    }
+    let r = if (run.on)(me, Event::Began { title: title.into(), task: trim(task, 2000), model: cfg.model.clone() }) { turns(run, &cfg, st, task) } else { Err("stopped".into()) };
+    st.sync();
+    let r = r.map_err(|e| if e == "stopped" { "the user stopped this helper; carry on without it".into() } else { e });
+    let (ok, text) = match &r {
+        Ok(t) => (true, t.clone()),
+        Err(e) => (false, e.clone()),
+    };
+    (run.on)(me, Event::Ended { ok, text: trim(&text, 2000) });
+    r
 }
 
 fn has_picture(m: &Value) -> bool {
@@ -230,7 +389,7 @@ fn has_picture(m: &Value) -> bool {
 pub fn models(http: &dyn Http, url: &str) -> Result<Vec<Value>, String> {
     let r = http.get(&format!("{}/models", url.trim_end_matches('/')))?;
     if r.status != 200 {
-        return Err(format!("NVIDIA NIM: HTTP {}", r.status));
+        return Err(format!("the list of models didn't come: HTTP {}", r.status));
     }
     Ok(r.json()?["data"].as_array().cloned().unwrap_or_default())
 }
@@ -254,7 +413,11 @@ mod tests {
             assert!(url.ends_with("/chat/completions"));
             assert_eq!(h[0], ("Authorization", "Bearer k"));
             self.seen.lock().unwrap().push(body.clone());
-            let (status, v) = self.answers.lock().unwrap().remove(0);
+            // (helpers are told apart by their task)
+            let mut answers = self.answers.lock().unwrap();
+            let task = body["messages"][1]["content"].as_str().unwrap_or("");
+            let i = answers.iter().position(|a| a.1["for"].as_str().is_none_or(|f| task.contains(f))).unwrap();
+            let (status, v) = answers.remove(i);
             Ok(Response { status, body: v.to_string().into_bytes() })
         }
     }
@@ -289,12 +452,13 @@ mod tests {
         });
         let mut s = Studio::new(Project::default(), library(), std::env::temp_dir(), nim.clone(), Arc::new(Offline));
         let cfg = Config { key: "k".into(), ..Default::default() };
-        let mut log = Vec::new();
-        direct(&cfg, &mut s, None, "The boy enters the classroom, everyone laughs.", &mut |e| {
-            log.push(e);
+        let log = Mutex::new(Vec::new());
+        direct(&cfg, &mut s, None, "The boy enters the classroom, everyone laughs.", &|_, e| {
+            log.lock().unwrap().push(e);
             true
         })
         .unwrap();
+        let log = log.into_inner().unwrap();
         assert!(s.finished && s.project.scenes.len() == 1 && s.project.characters.len() == 3);
         let seen = nim.seen.lock().unwrap();
         let tool_says = |turn: usize| seen[turn]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
@@ -306,11 +470,61 @@ mod tests {
     }
 
     #[test]
+    fn helpers_share_the_film() {
+        let to = |who: &str, mut a: (u16, Value)| {
+            a.1["for"] = json!(who);
+            a
+        };
+        let say = |t: &str| (200, json!({ "choices": [{ "message": { "role": "assistant", "content": t } }] }));
+        let scene = |id: &str| {
+            let mut s = serde_json::to_value(&project().scenes[0]).unwrap();
+            s.as_object_mut().unwrap().remove("props");
+            s["id"] = json!(id);
+            s
+        };
+        let nim = Arc::new(Script {
+            answers: Mutex::new(vec![
+                to("two scenes", calls(&[(DELEGATE, json!({ "title": "First scene", "task": "write alpha" })), (DELEGATE, json!({ "title": "Second scene", "task": "write beta" })), (DELEGATE, json!({ "title": "Nothing" }))])),
+                to("alpha", calls(&[("write_scene", scene("alpha")), ("finish", json!({}))])),
+                to("beta", calls(&[("write_scene", scene("beta"))])),
+                to("alpha", say("Alpha is written.")),
+                to("beta", say("Beta is written.")),
+                to("two scenes", calls(&[("finish", json!({}))])),
+            ]),
+            seen: Mutex::new(vec![]),
+        });
+        let mut p = project();
+        p.scenes.clear();
+        let mut s = Studio::new(p, library(), std::env::temp_dir(), nim.clone(), Arc::new(Offline));
+        let one = Config { key: "k".into(), ..Default::default() };
+        let cfg = Config { helpers: Some(Helpers { config: Box::new(one.clone()), act: true, at_once: 4 }), ..one };
+        let log = Mutex::new(Vec::new());
+        direct(&cfg, &mut s, None, "Make two scenes", &|who, e| {
+            log.lock().unwrap().push((who, json!(e)));
+            true
+        })
+        .unwrap();
+        let mut ids: Vec<&str> = s.project.scenes.iter().map(|s| s.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["alpha", "beta"], "both helpers' scenes are in the film");
+        let log = log.into_inner().unwrap();
+        assert_eq!(log.iter().filter(|l| l.1["event"] == "ended" && l.1["ok"] == true && l.0 > 0).count(), 2);
+        let seen = nim.seen.lock().unwrap();
+        let back = seen.last().unwrap()["messages"].as_array().unwrap();
+        let tail: Vec<&str> = back[back.len() - 3..].iter().map(|m| m["content"].as_str().unwrap()).collect();
+        assert_eq!((tail[0], tail[1]), ("Alpha is written.", "Beta is written."), "in the order they were asked");
+        assert!(tail[2].contains("needs a 'task'"));
+        for m in seen.iter().filter(|b| b["messages"][1]["content"] == "write alpha") {
+            assert!(!m["tools"].to_string().contains("\"delegate\"") && !m["tools"].to_string().contains("\"finish\""), "helpers have no helpers");
+        }
+    }
+
+    #[test]
     fn a_bad_key_says_so() {
         let nim = Arc::new(Script { answers: Mutex::new(vec![(401, json!({}))]), seen: Mutex::new(vec![]) });
         let mut s = Studio::new(Project::default(), library(), std::env::temp_dir(), nim, Arc::new(Offline));
         let cfg = Config { key: "k".into(), ..Default::default() };
-        assert!(direct(&cfg, &mut s, None, "x", &mut |_| true).unwrap_err().contains("API key"));
-        assert!(direct(&Config::default(), &mut s, None, "x", &mut |_| true).unwrap_err().contains("Settings"));
+        assert!(direct(&cfg, &mut s, None, "x", &|_, _| true).unwrap_err().contains("API key"));
+        assert!(direct(&Config::default(), &mut s, None, "x", &|_, _| true).unwrap_err().contains("Settings"));
     }
 }

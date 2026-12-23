@@ -10,7 +10,10 @@ use rbx_dom_weak::{
     InstanceBuilder,
 };
 
-use crate::path::Block;
+use crate::{
+    model::{Form, Object, PartEdit, Project},
+    path::Block,
+};
 
 #[derive(Clone, Debug)]
 pub struct Mark {
@@ -33,14 +36,246 @@ pub struct Set {
     pub blocks: Vec<Block>,
     /// Walkable area.
     pub bounds: Block,
-    /// `Parts`, `Walls` (what a camera can't see through) and `Lights`.
-    pub model: Vec<InstanceBuilder>,
+    pub pieces: Vec<Piece>,
+    /// Which piece a block of `blocks` stands for.
+    owners: Vec<(usize, usize)>,
+}
+
+/// The folders of a set: `Walls` are what a camera can't see through.
+pub const FOLDERS: [&str; 3] = ["Parts", "Walls", "Lights"];
+
+/// One part, as data: it becomes an instance in a place file, or a message
+/// to a film that is already running.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub folder: &'static str,
+    /// Its number in the folder. `Parts/12` names a part of a set.
+    pub n: usize,
+    pub name: String,
+    pub c: [f32; 3],
+    pub s: [f32; 3],
+    pub turn: Matrix3,
+    pub color: Rgb,
+    pub material: u32,
+    pub form: Form,
+    pub transparency: f32,
+    pub shadow: bool,
+    /// Range, brightness and colour of its light.
+    pub light: Option<(f32, f32, Rgb)>,
+    pub sign: Option<Sign>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sign {
+    pub text: String,
+    pub ink: Rgb,
+    /// On the face looking along +Z, or -Z.
+    pub back: bool,
+}
+
+impl Piece {
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.folder, self.n)
+    }
+
+    /// Enum.PartType value.
+    pub fn shape(&self) -> u32 {
+        match self.form {
+            Form::Ball => 0,
+            Form::Block => 1,
+            Form::Cylinder => 2,
+            Form::Wedge => 3,
+        }
+    }
+
+    pub fn instance(&self) -> InstanceBuilder {
+        let rgb = |c: Rgb| Color3::new(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0);
+        let mut b = InstanceBuilder::new("Part")
+            .with_name(self.name.clone())
+            .with_property("Anchored", true)
+            .with_property("Size", Vector3::new(self.s[0], self.s[1], self.s[2]))
+            .with_property("CFrame", CFrame::new(Vector3::new(self.c[0], self.c[1], self.c[2]), self.turn))
+            .with_property("Color", Color3uint8::new(self.color[0], self.color[1], self.color[2]))
+            .with_property("Material", Enum::from_u32(self.material))
+            .with_property("TopSurface", Enum::from_u32(0))
+            .with_property("BottomSurface", Enum::from_u32(0));
+        if self.form != Form::Block {
+            b = b.with_property("Shape", Enum::from_u32(self.shape()));
+        }
+        if self.transparency > 0.0 {
+            b = b.with_property("Transparency", self.transparency).with_property("CastShadow", false);
+        }
+        if !self.shadow {
+            b = b.with_property("CastShadow", false).with_property("CanCollide", false);
+        }
+        if let Some((range, brightness, color)) = self.light {
+            b = b.with_child(InstanceBuilder::new("PointLight").with_property("Range", range).with_property("Brightness", brightness).with_property("Color", rgb(color)));
+        }
+        if let Some(s) = &self.sign {
+            let label = InstanceBuilder::new("TextLabel")
+                .with_name("Text")
+                .with_property("Size", UDim2::new(UDim::new(0.92, 0), UDim::new(0.8, 0)))
+                .with_property("Position", UDim2::new(UDim::new(0.04, 0), UDim::new(0.1, 0)))
+                .with_property("BackgroundTransparency", 1.0f32)
+                .with_property("TextColor3", rgb(s.ink))
+                .with_property("TextScaled", true)
+                .with_property("Text", s.text.clone());
+            b = b.with_child(
+                InstanceBuilder::new("SurfaceGui")
+                    .with_name("Writing")
+                    .with_property("Face", Enum::from_u32(if s.back { 2 } else { 5 }))
+                    .with_property("SizingMode", Enum::from_u32(1))
+                    .with_property("PixelsPerStud", 40.0f32)
+                    .with_child(label),
+            );
+        }
+        b
+    }
+}
+
+pub fn mul(m: Matrix3, v: [f32; 3]) -> [f32; 3] {
+    let dot = |a: Vector3| a.x * v[0] + a.y * v[1] + a.z * v[2];
+    [dot(m.x), dot(m.y), dot(m.z)]
+}
+
+pub fn mul3(a: Matrix3, b: Matrix3) -> Matrix3 {
+    let col = |v: [f32; 3]| mul(a, v);
+    let (c0, c1, c2) = (col([b.x.x, b.y.x, b.z.x]), col([b.x.y, b.y.y, b.z.y]), col([b.x.z, b.y.z, b.z.z]));
+    Matrix3::new(Vector3::new(c0[0], c1[0], c2[0]), Vector3::new(c0[1], c1[1], c2[1]), Vector3::new(c0[2], c1[2], c2[2]))
+}
+
+/// Half the size of the upright box around a turned one.
+pub fn reach(turn: Matrix3, s: [f32; 3]) -> [f32; 3] {
+    let r = |a: Vector3| (a.x.abs() * s[0] + a.y.abs() * s[1] + a.z.abs() * s[2]) / 2.0;
+    [r(turn.x), r(turn.y), r(turn.z)]
+}
+
+/// What a walking body would hit of a part, if anything.
+fn footprint(c: [f32; 3], turn: Matrix3, s: [f32; 3]) -> Option<Block> {
+    let h = reach(turn, s);
+    (c[1] - h[1] < 4.5 && c[1] + h[1] > 0.6).then(|| [c[0] - h[0], c[2] - h[2], c[0] + h[0], c[2] + h[2]])
+}
+
+/// The parts of an object where they stand in the scene.
+pub fn object(o: &Object) -> Vec<Piece> {
+    let turn = yawed(o.yaw);
+    o.parts
+        .iter()
+        .enumerate()
+        .map(|(n, b)| {
+            let p = mul(turn, b.at.map(|v| v * o.scale));
+            let about = |deg: f32, m: fn(f32, f32) -> Matrix3| {
+                let (s, c) = deg.to_radians().sin_cos();
+                m(s, c)
+            };
+            let x = about(b.turn[0], |s, c| Matrix3::new(Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, c, -s), Vector3::new(0.0, s, c)));
+            let z = about(b.turn[2], |s, c| Matrix3::new(Vector3::new(c, -s, 0.0), Vector3::new(s, c, 0.0), Vector3::new(0.0, 0.0, 1.0)));
+            let mut turn = mul3(turn, mul3(yawed(b.turn[1]), mul3(x, z)));
+            let mut s = b.size.map(|v| (v * o.scale).max(0.05));
+            if b.shape == Form::Cylinder {
+                (s, turn) = ([s[1], s[0], s[2]], mul3(turn, on_end()));
+            }
+            let glow = b.material.eq_ignore_ascii_case("neon");
+            Piece {
+                folder: FOLDERS[0],
+                n,
+                name: if b.name.is_empty() { format!("{:?}", b.shape) } else { b.name.clone() },
+                c: [p[0] + o.at[0], p[1] + o.at[1], p[2] + o.at[2]],
+                s,
+                turn,
+                color: b.color,
+                material: material(&b.material).unwrap_or(mat::PLASTIC),
+                form: b.shape,
+                transparency: b.transparency.clamp(0.0, 1.0),
+                shadow: !glow,
+                light: (b.light > 0.0).then(|| (b.light.min(60.0), 1.2, b.color)),
+                sign: (!b.text.is_empty()).then(|| Sign { text: b.text.clone(), ink: if b.color.iter().map(|v| *v as u32).sum::<u32>() > 380 { [30, 30, 34] } else { [245, 245, 245] }, back: false }),
+            }
+        })
+        .collect()
+}
+
+/// Centre and size of the upright box around some parts.
+pub fn bounds(pieces: &[Piece]) -> ([f32; 3], [f32; 3]) {
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in pieces {
+        let h = reach(p.turn, p.s);
+        for i in 0..3 {
+            lo[i] = lo[i].min(p.c[i] - h[i]);
+            hi[i] = hi[i].max(p.c[i] + h[i]);
+        }
+    }
+    if pieces.is_empty() {
+        return ([0.0; 3], [0.0; 3]);
+    }
+    ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), [0, 1, 2].map(|i| hi[i] - lo[i]))
+}
+
+pub fn object_blocks(o: &Object) -> Vec<Block> {
+    if !o.solid { vec![] } else { object(o).iter().filter_map(|p| footprint(p.c, p.turn, p.s)).collect() }
 }
 
 impl Set {
     pub fn mark(&self, name: &str) -> Option<&Mark> {
         self.marks.iter().find(|m| m.name.eq_ignore_ascii_case(name))
     }
+
+    /// The set's folders as instances.
+    pub fn model(&self) -> Vec<InstanceBuilder> {
+        FOLDERS.iter().map(|f| InstanceBuilder::new("Folder").with_name(*f).with_children(self.pieces.iter().filter(|p| p.folder == *f).map(Piece::instance))).collect()
+    }
+
+    /// Applies what the user or the director changed about its parts.
+    pub fn edited(mut self, edits: &std::collections::BTreeMap<String, PartEdit>) -> Set {
+        let mut gone = Vec::new();
+        for (key, e) in edits {
+            let Some(i) = self.pieces.iter().position(|p| p.key() == *key) else { continue };
+            let p = &mut self.pieces[i];
+            if let Some(at) = e.at {
+                p.c = at;
+            }
+            p.turn = mul3(yawed(e.yaw), p.turn);
+            if let Some(k) = e.scale {
+                p.s = p.s.map(|v| (v * k).max(0.05));
+            }
+            if let Some(c) = e.color {
+                p.color = c;
+                if let Some(l) = &mut p.light {
+                    l.2 = c;
+                }
+            }
+            if let Some(m) = e.material.as_deref().and_then(material) {
+                p.material = m;
+            }
+            if let (Some(t), Some(s)) = (&e.text, &mut p.sign) {
+                s.text = t.clone();
+            }
+            let spot = if e.hidden { None } else { footprint(p.c, p.turn, p.s) };
+            // (off the map, so the others keep their numbers)
+            for (b, _) in self.owners.iter().filter(|o| o.1 == i) {
+                self.blocks[*b] = spot.unwrap_or([1e6, 1e6, 1e6, 1e6]);
+            }
+            if e.hidden {
+                gone.push(i);
+            }
+        }
+        let mut i = 0;
+        self.pieces.retain(|_| {
+            i += 1;
+            !gone.contains(&(i - 1))
+        });
+        self.owners.clear();
+        self
+    }
+}
+
+/// A built-in set as this project has changed it.
+pub fn of(project: &Project, id: &str) -> Option<Set> {
+    let s = build(id)?;
+    Some(match project.set_edits.get(id) {
+        Some(e) => s.edited(e),
+        None => s,
+    })
 }
 
 pub const IDS: &[&str] = &["classroom", "hallway", "schoolyard", "bedroom", "street", "school_stage", "forest", "studio"];
@@ -57,6 +292,52 @@ pub fn build(id: &str) -> Option<Set> {
         "studio" => studio(),
         _ => return None,
     })
+}
+
+/// Materials by their Roblox name, for objects and edits.
+pub const MATERIALS: &[(&str, u32)] = &[
+    ("SmoothPlastic", 272),
+    ("Plastic", 256),
+    ("Neon", 288),
+    ("Wood", 512),
+    ("WoodPlanks", 528),
+    ("Marble", 784),
+    ("Slate", 800),
+    ("Concrete", 816),
+    ("Granite", 832),
+    ("Pavement", 836),
+    ("Brick", 848),
+    ("Pebble", 864),
+    ("Cobblestone", 880),
+    ("Rock", 896),
+    ("Sandstone", 912),
+    ("DiamondPlate", 1056),
+    ("Foil", 1072),
+    ("Metal", 1088),
+    ("Grass", 1280),
+    ("LeafyGrass", 1284),
+    ("Sand", 1296),
+    ("Fabric", 1312),
+    ("Snow", 1328),
+    ("Mud", 1344),
+    ("Ground", 1360),
+    ("Asphalt", 1376),
+    ("Ice", 1536),
+    ("Glass", 1568),
+    ("ForceField", 1584),
+    ("Cardboard", 2304),
+    ("Carpet", 2305),
+    ("CeramicTiles", 2306),
+    ("Leather", 2309),
+    ("Plaster", 2310),
+    ("Rubber", 2311),
+];
+
+pub fn material(name: &str) -> Option<u32> {
+    MATERIALS.iter().find(|m| m.0.eq_ignore_ascii_case(name)).map(|m| m.1)
+}
+pub fn material_name(value: u32) -> &'static str {
+    MATERIALS.iter().find(|m| m.1 == value).map_or("SmoothPlastic", |m| m.0)
 }
 
 /// Enum.Material values.
@@ -86,18 +367,17 @@ type Rgb = [u8; 3];
 
 #[derive(Default)]
 struct Kit {
-    parts: Vec<InstanceBuilder>,
-    walls: Vec<InstanceBuilder>,
-    lights: Vec<InstanceBuilder>,
+    pieces: Vec<Piece>,
     marks: Vec<Mark>,
     blocks: Vec<Block>,
+    owners: Vec<(usize, usize)>,
 }
 
 fn upright() -> Matrix3 {
     CFrame::identity().orientation
 }
 
-fn yawed(deg: f32) -> Matrix3 {
+pub fn yawed(deg: f32) -> Matrix3 {
     let (s, c) = deg.to_radians().sin_cos();
     Matrix3::new(Vector3::new(c, 0.0, s), Vector3::new(0.0, 1.0, 0.0), Vector3::new(-s, 0.0, c))
 }
@@ -107,81 +387,55 @@ fn on_end() -> Matrix3 {
     Matrix3::new(Vector3::new(0.0, -1.0, 0.0), Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0))
 }
 
-fn part(name: &str, c: [f32; 3], s: [f32; 3], color: Rgb, material: u32, turn: Matrix3) -> InstanceBuilder {
-    InstanceBuilder::new("Part")
-        .with_name(name)
-        .with_property("Anchored", true)
-        .with_property("Size", Vector3::new(s[0], s[1], s[2]))
-        .with_property("CFrame", CFrame::new(Vector3::new(c[0], c[1], c[2]), turn))
-        .with_property("Color", Color3uint8::new(color[0], color[1], color[2]))
-        .with_property("Material", Enum::from_u32(material))
-        .with_property("TopSurface", Enum::from_u32(0))
-        .with_property("BottomSurface", Enum::from_u32(0))
-}
-
 impl Kit {
+    fn part(&mut self, folder: &'static str, name: &str, c: [f32; 3], s: [f32; 3], color: Rgb, material: u32, turn: Matrix3) -> &mut Piece {
+        let n = self.pieces.iter().filter(|p| p.folder == folder).count();
+        self.pieces.push(Piece { folder, n, name: name.into(), c, s, turn, color, material, form: Form::Block, transparency: 0.0, shadow: true, light: None, sign: None });
+        self.pieces.last_mut().unwrap()
+    }
+    /// Floor that is taken, by the last part when there was one just made.
     fn block(&mut self, c: [f32; 3], s: [f32; 3]) {
         // Only what a walking body would hit.
         if c[1] - s[1] / 2.0 < 4.5 && c[1] + s[1] / 2.0 > 0.6 {
             self.blocks.push([c[0] - s[0] / 2.0, c[2] - s[2] / 2.0, c[0] + s[0] / 2.0, c[2] + s[2] / 2.0]);
         }
     }
+    /// The same, for the part made last: the floor frees up if that goes.
+    fn block_own(&mut self, c: [f32; 3], s: [f32; 3]) {
+        let n = self.blocks.len();
+        self.block(c, s);
+        if self.blocks.len() > n {
+            self.owners.push((n, self.pieces.len() - 1));
+        }
+    }
     fn deco(&mut self, name: &str, c: [f32; 3], s: [f32; 3], color: Rgb, material: u32) {
-        self.parts.push(part(name, c, s, color, material, upright()));
+        self.part("Parts", name, c, s, color, material, upright());
     }
     fn solid(&mut self, name: &str, c: [f32; 3], s: [f32; 3], color: Rgb, material: u32) {
-        self.block(c, s);
         self.deco(name, c, s, color, material);
+        self.block_own(c, s);
     }
     fn wall(&mut self, c: [f32; 3], s: [f32; 3], color: Rgb, material: u32) {
-        self.block(c, s);
-        self.walls.push(part("Wall", c, s, color, material, upright()));
+        self.part("Walls", "Wall", c, s, color, material, upright());
+        self.block_own(c, s);
     }
     fn glass(&mut self, c: [f32; 3], s: [f32; 3]) {
-        self.walls.push(
-            part("Glass", c, s, [200, 225, 235], mat::GLASS, upright())
-                .with_property("Transparency", 0.75f32)
-                .with_property("CastShadow", false),
-        );
+        self.part("Walls", "Glass", c, s, [200, 225, 235], mat::GLASS, upright()).transparency = 0.75;
     }
     fn pole(&mut self, name: &str, c: [f32; 3], height: f32, across: f32, color: Rgb, material: u32) {
-        self.block(c, [across, height, across]);
-        self.parts.push(part(name, c, [height, across, across], color, material, on_end()).with_property("Shape", Enum::from_u32(2)));
+        self.part("Parts", name, c, [height, across, across], color, material, on_end()).form = Form::Cylinder;
+        self.block_own(c, [across, height, across]);
     }
     fn ball(&mut self, name: &str, c: [f32; 3], across: f32, color: Rgb, material: u32) {
-        self.parts.push(part(name, c, [across; 3], color, material, upright()).with_property("Shape", Enum::from_u32(0)));
+        self.part("Parts", name, c, [across; 3], color, material, upright()).form = Form::Ball;
     }
     fn light(&mut self, at: [f32; 3], range: f32, brightness: f32, color: Rgb) {
-        self.lights.push(
-            part("Lamp", at, [0.4; 3], color, mat::NEON, upright())
-                .with_property("Transparency", 1.0f32)
-                .with_property("CanCollide", false)
-                .with_property("CastShadow", false)
-                .with_child(
-                    InstanceBuilder::new("PointLight")
-                        .with_property("Range", range)
-                        .with_property("Brightness", brightness)
-                        .with_property("Color", Color3::new(color[0] as f32 / 255.0, color[1] as f32 / 255.0, color[2] as f32 / 255.0)),
-                ),
-        );
+        let p = self.part("Lights", "Lamp", at, [0.4; 3], color, mat::NEON, upright());
+        (p.transparency, p.shadow, p.light) = (1.0, false, Some((range, brightness, color)));
     }
     /// A board with writing on the face looking along +Z (`back`) or -Z.
     fn sign(&mut self, name: &str, c: [f32; 3], s: [f32; 3], color: Rgb, ink: Rgb, text: &str, back: bool) {
-        let label = InstanceBuilder::new("TextLabel")
-            .with_name("Text")
-            .with_property("Size", UDim2::new(UDim::new(0.92, 0), UDim::new(0.8, 0)))
-            .with_property("Position", UDim2::new(UDim::new(0.04, 0), UDim::new(0.1, 0)))
-            .with_property("BackgroundTransparency", 1.0f32)
-            .with_property("TextColor3", Color3::new(ink[0] as f32 / 255.0, ink[1] as f32 / 255.0, ink[2] as f32 / 255.0))
-            .with_property("TextScaled", true)
-            .with_property("Text", text.to_string());
-        let gui = InstanceBuilder::new("SurfaceGui")
-            .with_name("Writing")
-            .with_property("Face", Enum::from_u32(if back { 2 } else { 5 }))
-            .with_property("SizingMode", Enum::from_u32(1))
-            .with_property("PixelsPerStud", 40.0f32)
-            .with_child(label);
-        self.parts.push(part(name, c, s, color, mat::PLASTIC, upright()).with_child(gui));
+        self.part("Parts", name, c, s, color, mat::PLASTIC, upright()).sign = Some(Sign { text: text.into(), ink, back });
     }
     fn mark(&mut self, name: &str, at: [f32; 2], yaw: f32, note: &'static str) {
         self.marks.push(Mark { name: name.into(), at, yaw, seat: None, note });
@@ -209,7 +463,7 @@ impl Kit {
         for i in 0..n {
             let z = z0 + (i as f32 + 0.5) * pitch;
             self.glass([x, 6.75, z], [0.2, 6.5, pitch - 1.5]);
-            self.walls.push(part("Frame", [x, 6.75, z], [0.4, 6.5, 0.2], [240, 240, 236], mat::PLASTIC, upright()));
+            self.part("Walls", "Frame", [x, 6.75, z], [0.4, 6.5, 0.2], [240, 240, 236], mat::PLASTIC, upright());
             self.deco("Sill", [x + 0.6, 3.6, z], [0.8, 0.25, pitch - 1.4], [240, 240, 236], mat::PLASTIC);
         }
     }
@@ -235,13 +489,13 @@ impl Kit {
         // local (x, z) turned by the yaw
         let at = |lx: f32, y: f32, lz: f32| [x + lx * c + lz * s, y, z - lx * s + lz * c];
         for dz in [-0.55, 0.0, 0.55] {
-            self.parts.push(part("Slat", at(0.0, 1.85, dz), [7.0, 0.2, 0.45], [150, 104, 66], mat::PLANKS, turn));
+            self.part("Parts", "Slat", at(0.0, 1.85, dz), [7.0, 0.2, 0.45], [150, 104, 66], mat::PLANKS, turn);
         }
         for dy in [2.7, 3.35] {
-            self.parts.push(part("Slat", at(0.0, dy, 0.95), [7.0, 0.45, 0.2], [150, 104, 66], mat::PLANKS, turn));
+            self.part("Parts", "Slat", at(0.0, dy, 0.95), [7.0, 0.45, 0.2], [150, 104, 66], mat::PLANKS, turn);
         }
         for dx in [-2.9, 2.9] {
-            self.parts.push(part("Leg", at(dx, 0.9, 0.1), [0.3, 1.8, 1.8], [60, 62, 66], mat::METAL, turn));
+            self.part("Parts", "Leg", at(dx, 0.9, 0.1), [0.3, 1.8, 1.8], [60, 62, 66], mat::METAL, turn);
         }
         let (w, d) = if (yaw / 90.0).round() as i32 % 2 == 0 { (7.0, 2.2) } else { (2.2, 7.0) };
         self.block([x, 1.0, z], [w, 2.0, d]);
@@ -251,7 +505,6 @@ impl Kit {
         }
     }
     fn finish(self, id: &'static str, name: &'static str, about: &'static str, outdoors: bool, clock: f32, bounds: Block) -> Set {
-        let folder = |n: &str, c: Vec<InstanceBuilder>| InstanceBuilder::new("Folder").with_name(n).with_children(c);
         Set {
             id,
             name,
@@ -261,7 +514,8 @@ impl Kit {
             marks: self.marks,
             blocks: self.blocks,
             bounds,
-            model: vec![folder("Parts", self.parts), folder("Walls", self.walls), folder("Lights", self.lights)],
+            pieces: self.pieces,
+            owners: self.owners,
         }
     }
 }
@@ -571,6 +825,7 @@ fn school_stage() -> Set {
     k.deco("Valance", [0.0, 20.4, -7.6], [48.0, 3.4, 1.0], [150, 26, 38], mat::FABRIC);
     k.pole("MicStand", [3.4, 2.1, -10.6], 4.2, 0.14, [50, 52, 58], mat::METAL);
     k.blocks.pop();
+    k.owners.pop();
     k.ball("Mic", [3.4, 4.35, -10.6], 0.45, [40, 40, 44], mat::METAL);
     for (x, c) in [(-11.0, [255, 196, 120]), (0.0, [255, 244, 224]), (11.0, [150, 176, 255])] {
         k.light([x, 15.0, -10.0], 26.0, 1.4, c);
@@ -675,6 +930,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_part_can_be_moved_or_taken_away() {
+        let s = build("classroom").unwrap();
+        let desk = s.pieces.iter().find(|p| p.name == "TeacherDesk").unwrap().clone();
+        let stands = |s: &Set, at: [f32; 2]| s.blocks.iter().any(|b| at[0] > b[0] && at[0] < b[2] && at[1] > b[1] && at[1] < b[3]);
+        assert!(stands(&s, [desk.c[0], desk.c[2]]));
+        let mut p = Project::default();
+        let mut edit = |e: PartEdit| {
+            p.set_edits.entry("classroom".into()).or_default().insert(desk.key(), e);
+            of(&p, "classroom").unwrap()
+        };
+        let moved = edit(PartEdit { at: Some([10.0, desk.c[1], -12.0]), yaw: 90.0, color: Some([1, 2, 3]), ..Default::default() });
+        let now = moved.pieces.iter().find(|p| p.name == "TeacherDesk").unwrap();
+        assert_eq!((now.color, now.c[0]), ([1, 2, 3], 10.0));
+        assert!(!stands(&moved, [desk.c[0], desk.c[2]]) && stands(&moved, [10.0, -9.0]), "it blocks the way where it is now, turned");
+        let gone = edit(PartEdit { hidden: true, ..Default::default() });
+        assert_eq!(gone.pieces.len(), s.pieces.len() - 1);
+        assert!(!stands(&gone, [desk.c[0], desk.c[2]]));
+        assert!(MATERIALS.iter().all(|m| material(m.0) == Some(m.1)));
+        assert!(s.pieces.iter().all(|p| MATERIALS.iter().any(|m| m.1 == p.material)), "every material used has a name");
     }
 
     #[test]

@@ -33,7 +33,7 @@ pub fn uri(key: &str) -> String {
 pub fn entries() -> Vec<SoundEntry> {
     SOUNDS
         .iter()
-        .map(|(key, name, kind)| SoundEntry { key: key.to_string(), name: name.to_string(), creator: "BlockReel".into(), kind: kind.to_string(), synth: true, ..Default::default() })
+        .map(|(key, name, kind)| SoundEntry { key: key.to_string(), name: name.to_string(), creator: "Built in".into(), kind: kind.to_string(), synth: true, ..Default::default() })
         .collect()
 }
 

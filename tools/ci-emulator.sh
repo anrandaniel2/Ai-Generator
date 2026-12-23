@@ -2,7 +2,7 @@
 # Uses the app on a running emulator: opens the demo, plays it, looks at every
 # screen, and exports a short film. Pictures and logs go to emu/.
 #   ci-emulator.sh APK
-app=io.github.anrandaniel2.blockreel
+app=io.github.anrandaniel2.robloxcreator
 mkdir -p emu; exec > >(tee emu.txt) 2>&1
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emu/$(printf %02d $n)-$1.png"; echo "shot $n $1"; }
@@ -59,9 +59,9 @@ adb shell am start -W -n $app/.MainActivity; sleep 20
 gone "Downloading Roblox" 30
 tap "Short" 4; shot short
 tap "Export" 3; tap "720p" 2; tap "480p" 2; tap "Make the video" 10; shot exporting
-gone "Keep BlockReel open" 200; sleep 3; shot exported; alive export
+gone "Keep Roblox Creator open" 200; sleep 3; shot exported; alive export
 adb exec-out run-as $app cat cache/exports/film.mp4 > emu/film.mp4
 ffprobe -v error -show_entries stream=codec_name,width,height,nb_frames,duration,sample_rate -of compact emu/film.mp4
 ffmpeg -v error -y -ss 1.5 -i emu/film.mp4 -frames:v 1 emu/99-exported-frame.png
 echo "--- log"
-adb logcat -d | grep -iE "blockreel|rustudio|reel|wgpu|panick|FATAL|AndroidRuntime|DEBUG  *:" | grep -v "legacy textures" | tail -90 | cut -c1-260
+adb logcat -d | grep -iE "robloxcreator|rustudio|reel|wgpu|panick|FATAL|AndroidRuntime|DEBUG  *:" | grep -v "legacy textures" | tail -90 | cut -c1-260

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui_wgpu::wgpu;
+use reel_director::view::Line;
 use rbx_dom_weak::{types::Variant, ustr};
 use rustudio_core::doc::Document;
 use rustudio_engine::runtime::{RunMode, Side};
@@ -34,6 +35,10 @@ pub struct Stage {
     pub game: Game,
     target: Target,
     window: Option<Window>,
+    /// Drawn over the picture.
+    pub lines: Vec<Line>,
+    /// Frames are for us alone: the window keeps what it shows.
+    pub private: bool,
     events: Vec<egui::Event>,
     started: Instant,
     last: Instant,
@@ -117,7 +122,7 @@ impl Stage {
         game.keep_game_settings = false;
         let target = target(&rs, size);
         let now = Instant::now();
-        Ok(Stage { ctx, instance, rs, game, target, window: None, events: vec![egui::Event::WindowFocused(true)], started: now, last: now, clock: 0.0, log_seen: 0 })
+        Ok(Stage { ctx, instance, rs, game, target, window: None, lines: vec![], private: false, events: vec![egui::Event::WindowFocused(true)], started: now, last: now, clock: 0.0, log_seen: 0 })
     }
 
     pub fn gpu(&self) -> String {
@@ -213,6 +218,7 @@ impl Stage {
 
         let ctx = self.ctx.clone();
         let (game, started) = (&mut self.game, self.started);
+        let lines = if self.private { &[][..] } else { &self.lines[..] };
         let mut out = ctx.run_ui(raw, |ui| {
             let ctx = ui.ctx().clone();
             game.frame_no += 1;
@@ -227,7 +233,15 @@ impl Stage {
                 }
             }
             game.scene.sync(&mut game.doc);
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::BLACK)).show(ui, |ui| game.player_viewport(ui, started));
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::BLACK)).show(ui, |ui| {
+                let r = ui.max_rect();
+                game.player_viewport(ui, started);
+                let at = |p: [f32; 2]| r.min + r.size() * egui::vec2(p[0], p[1]);
+                for l in lines {
+                    let [red, green, blue, alpha] = l.color;
+                    ui.painter().line_segment([at(l.a), at(l.b)], egui::Stroke::new((l.width * r.height() / 1000.0).max(1.0), egui::Color32::from_rgba_unmultiplied(red, green, blue, alpha)));
+                }
+            });
         });
 
         let mut delta = std::mem::take(&mut out.textures_delta);
@@ -255,7 +269,7 @@ impl Stage {
             ..Default::default()
         };
         renderer.render_to_texture(&rs.device, &mut enc, &self.target.texture, pass, &jobs, &screen);
-        let shown = self.window.as_ref().and_then(|w| match w.surface.get_current_texture() {
+        let shown = self.window.as_ref().filter(|_| !self.private).and_then(|w| match w.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
                 w.blit.copy(&rs.device, &mut enc, &self.target.view, &t.texture.create_view(&Default::default()));
                 Some(t)
@@ -361,6 +375,15 @@ impl Stage {
     /// `value` is a Luau literal.
     pub fn set(&mut self, name: &str, value: &str) {
         self.game.run_luau(Side::Client, &format!("workspace:SetAttribute(\"{name}\", {value})"));
+    }
+
+    /// Calls one of the film's own functions with a JSON text.
+    pub fn send(&mut self, side: Side, function: &str, json: &str) -> Result<(), String> {
+        let eq = "=".repeat((0..).find(|n| !json.contains(&format!("]{}", "=".repeat(*n)))).unwrap());
+        match self.game.run_luau(side, &format!("shared.{function}([{eq}[{json}]{eq}])")) {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     pub fn ready(&self) -> bool {

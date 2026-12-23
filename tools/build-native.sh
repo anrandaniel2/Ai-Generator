@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds libblockreel.so into the app's jniLibs, and copies the data file
+# Builds librobloxcreator.so into the app's jniLibs, and copies the data file
 # Rustudio ships with. After Rustudio's tools/android/build-apk.sh.
 #   tools/build-native.sh [arm64-v8a] [x86_64]
 set -euo pipefail
@@ -20,8 +20,8 @@ for abi in "$@"; do
     "CARGO_TARGET_${key^^}_LINKER=$BIN/${t}28-clang" \
     cargo build --manifest-path rust/Cargo.toml -p reel-android --lib --profile release-android --target "$t"
   mkdir -p "$MAIN/jniLibs/$abi"
-  cp "rust/target/$t/release-android/libblockreel.so" "$MAIN/jniLibs/$abi/"
-  if "$BIN/llvm-readelf" -d "$MAIN/jniLibs/$abi/libblockreel.so" | grep -q 'libc++_shared.so'; then
+  cp "rust/target/$t/release-android/librobloxcreator.so" "$MAIN/jniLibs/$abi/"
+  if "$BIN/llvm-readelf" -d "$MAIN/jniLibs/$abi/librobloxcreator.so" | grep -q 'libc++_shared.so'; then
     cp "$(dirname "$BIN")/sysroot/usr/lib/$t/libc++_shared.so" "$MAIN/jniLibs/$abi/"
   fi
 done

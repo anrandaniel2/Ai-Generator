@@ -1,4 +1,4 @@
-package io.github.anrandaniel2.blockreel
+package io.github.anrandaniel2.robloxcreator
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*

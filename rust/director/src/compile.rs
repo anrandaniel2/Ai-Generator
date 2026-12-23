@@ -168,6 +168,16 @@ impl Motion {
         }
         at
     }
+    /// Which way they look, in degrees.
+    pub fn facing(&self, t: f32) -> f32 {
+        if let Some(s) = self.segs.iter().find(|s| t >= s.t0 && t < s.t1 && s.pts.len() > 1) {
+            let (a, b) = (self.position(t), self.position((t + 0.1).min(s.t1)));
+            if (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-3 {
+                return yaw_to(a, b);
+            }
+        }
+        self.yaws.iter().filter(|y| y[0] <= t + 1e-3).last().map_or(180.0, |y| y[1])
+    }
     fn seated(&self, t0: f32, t1: f32) -> bool {
         self.seats.iter().any(|s| t0 < s[1] - 0.2 && t1 > s[0] + 0.2)
     }
@@ -178,13 +188,15 @@ impl Motion {
 
 /// The set a scene plays on, with an imported place reduced to open floor.
 pub fn set_of(project: &Project, scene: &Scene) -> Option<Set> {
-    if let Some(s) = sets::build(&scene.environment) {
+    let things = scene.objects.iter().flat_map(sets::object_blocks);
+    if let Some(mut s) = sets::of(project, &scene.environment) {
+        s.blocks.extend(things);
         return Some(s);
     }
     let m = project.models.iter().find(|m| m.environment && m.id == scene.environment)?;
     let mut s = sets::build("studio")?;
-    s.model.clear();
-    s.blocks.clear();
+    s.pieces.clear();
+    s.blocks = things.collect();
     s.bounds = [-500.0, -500.0, 500.0, 500.0];
     let _ = m;
     Some(s)
@@ -241,6 +253,8 @@ impl Work<'_> {
                     m.position(t)
                 } else if let Some(m) = self.set.mark(who) {
                     m.at
+                } else if let Some(o) = self.scene.objects.iter().find(|o| o.id == *who) {
+                    [o.at[0], o.at[2]]
                 } else if who == "camera" {
                     return None;
                 } else {
@@ -475,8 +489,12 @@ impl Work<'_> {
         if let Some(m) = self.set.mark(name) {
             return Some(Aim::Point { p: [m.at[0], 4.0, m.at[1]], yaw: m.yaw });
         }
+        if let Some(o) = self.scene.objects.iter().find(|o| o.id == name) {
+            let (c, _) = sets::bounds(&sets::object(o));
+            return Some(Aim::Point { p: c, yaw: o.yaw });
+        }
         let marks = self.marks();
-        self.bad(format!("a camera looks at '{name}', who is neither in the scene nor one of its marks ({marks})"));
+        self.bad(format!("a camera looks at '{name}', which is nobody in the scene, none of its objects and none of its marks ({marks})"));
         None
     }
 
@@ -647,6 +665,12 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
             w.bad(format!("no transition called '{t}'; there is: {}", TRANSITIONS.join(", ")));
         }
     }
+    for (i, o) in scene.objects.iter().enumerate() {
+        object_problems(o).into_iter().for_each(|p| w.bad(p));
+        if scene.objects[..i].iter().any(|p| p.id == o.id) {
+            w.bad(format!("two objects are called '{}'", o.id));
+        }
+    }
     for p in &scene.props {
         if !project.models.iter().any(|m| m.id == p.model) {
             w.bad(format!("prop '{}' is not an imported model", p.model));
@@ -672,6 +696,48 @@ pub fn scene(project: &Project, lib: &Library, scene: &Scene, t0: f32, out: &mut
         exit: scene.transition.exit.clone(),
         cut: scene.transition.seconds.clamp(0.0, 2.0).min(end / 3.0),
     });
+}
+
+/// Parts one object may have, and how far things may be from the middle.
+pub const MOST_PARTS: usize = 150;
+const FAR: f32 = 600.0;
+
+pub fn object_problems(o: &Object) -> Vec<String> {
+    let mut out = Vec::new();
+    let id = &o.id;
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        out.push(format!("'{id}' can't be an object's id: use letters, digits and _"));
+    }
+    if o.parts.is_empty() || o.parts.len() > MOST_PARTS {
+        out.push(format!("object '{id}' has {} parts; give it 1 to {MOST_PARTS}", o.parts.len()));
+    }
+    if o.at.iter().any(|v| !v.is_finite() || v.abs() > FAR) || !(0.05..=20.0).contains(&o.scale) {
+        out.push(format!("object '{id}' is out of reach: keep it within {FAR} studs, with a scale of 0.05 to 20"));
+    }
+    for (i, b) in o.parts.iter().enumerate() {
+        if sets::material(&b.material).is_none() {
+            out.push(format!("object '{id}', part {i}: no material called '{}'; there is: {}", b.material, sets::MATERIALS.iter().map(|m| m.0).collect::<Vec<_>>().join(", ")));
+        }
+        if b.size.iter().any(|v| !v.is_finite() || *v <= 0.0 || *v > 2048.0) || b.at.iter().chain(&b.turn).any(|v| !v.is_finite() || v.abs() > 2048.0) {
+            out.push(format!("object '{id}', part {i}: sizes must be above 0 and at most 2048 studs"));
+        }
+    }
+    out
+}
+
+/// The scene shown before there is one: everybody made so far, in a line.
+pub const LINEUP: &str = "~cast";
+
+pub fn lineup(project: &Project) -> Project {
+    let n = project.characters.len() as f32;
+    let cast = project
+        .characters
+        .iter()
+        .enumerate()
+        .map(|(i, c)| Placement { character: c.id.clone(), at: Spot::Point([(i as f32 - (n - 1.0) / 2.0) * 4.5, 0.0]), facing: Some(Facing::Yaw(180.0)), face: None })
+        .collect();
+    let scene = Scene { id: LINEUP.into(), title: "The cast".into(), environment: "studio".into(), duration: 180.0, cast, transition: Transition { enter: "cut".into(), exit: "cut".into(), seconds: 0.0 }, ..Default::default() };
+    Project { characters: project.characters.clone(), scenes: vec![scene], ..Default::default() }
 }
 
 pub fn compile(project: &Project, lib: &Library) -> Compiled {

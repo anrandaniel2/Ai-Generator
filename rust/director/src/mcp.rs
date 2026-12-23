@@ -19,7 +19,7 @@ pub fn handle(studio: &mut Studio, msg: &Value) -> Option<Value> {
         "initialize" => Ok(json!({
             "protocolVersion": PROTOCOL,
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "blockreel", "version": env!("CARGO_PKG_VERSION") }
+            "serverInfo": { "name": "robloxcreator", "version": env!("CARGO_PKG_VERSION") }
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({
@@ -80,7 +80,7 @@ impl Rustudio {
 
     /// Its tools as a model's function list, with our prefix.
     pub fn tools(&self, http: &dyn Http) -> Result<Vec<Value>, String> {
-        self.rpc(http, "initialize", json!({ "protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": { "name": "blockreel", "version": env!("CARGO_PKG_VERSION") } }))?;
+        self.rpc(http, "initialize", json!({ "protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": { "name": "robloxcreator", "version": env!("CARGO_PKG_VERSION") } }))?;
         let list = self.rpc(http, "tools/list", json!({}))?;
         Ok(list["tools"]
             .as_array()
@@ -112,7 +112,7 @@ mod tests {
     fn a_client_can_list_and_call() {
         let mut s = studio(project());
         let ask = |s: &mut Studio, m: &str, p: Value| handle(s, &json!({ "jsonrpc": "2.0", "id": 7, "method": m, "params": p })).unwrap();
-        assert_eq!(ask(&mut s, "initialize", json!({}))["result"]["serverInfo"]["name"], "blockreel");
+        assert_eq!(ask(&mut s, "initialize", json!({}))["result"]["serverInfo"]["name"], "robloxcreator");
         let list = ask(&mut s, "tools/list", json!({}));
         assert!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "apply_animation" && t["inputSchema"]["type"] == "object"));
         let r = ask(&mut s, "tools/call", json!({ "name": "search_animations", "arguments": { "query": "laugh", "rig": "R6" } }));

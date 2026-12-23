@@ -2,6 +2,8 @@
 //! Times are seconds from the start of the scene. Positions are studs on the
 //! set's floor, `[x, z]`. A yaw of 0 looks towards -Z, as a Roblox CFrame does.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::library::AnimationEntry;
@@ -24,6 +26,78 @@ pub struct Project {
     /// Models and places imported from files or Roblox.
     pub models: Vec<ImportedModel>,
     pub scenes: Vec<Scene>,
+    /// The picture the film is made for.
+    pub frame: Frame,
+    /// Changes to the built-in sets, by set and then by part
+    /// (`Parts/12`). A set looks the same in every scene that plays on it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub set_edits: BTreeMap<String, BTreeMap<String, PartEdit>>,
+}
+
+/// Shape, size and rate of the picture.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Frame {
+    /// Width to height, such as `16:9` or `9:16`.
+    pub aspect: String,
+    /// The shorter side in pixels: 1080 makes a 1920x1080 or a 1080x1920 film.
+    pub resolution: u32,
+    pub fps: u32,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Frame { aspect: "16:9".into(), resolution: 1080, fps: 30 }
+    }
+}
+
+impl Frame {
+    /// Width over height; None for something that isn't a shape.
+    pub fn ratio(&self) -> Option<f32> {
+        let (w, h) = self.aspect.split_once(':')?;
+        let (w, h): (f32, f32) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+        let r = w / h;
+        (w > 0.0 && h > 0.0 && (0.4..=2.5).contains(&r)).then_some(r)
+    }
+    /// Pixels at a resolution, even as video needs them.
+    pub fn at(&self, resolution: u32) -> [u32; 2] {
+        let r = self.ratio().unwrap_or(16.0 / 9.0);
+        let even = |v: f32| ((v / 2.0).round() as u32 * 2).clamp(160, 4096);
+        let s = resolution.clamp(160, 2160) as f32;
+        if r >= 1.0 { [even(s * r), even(s)] } else { [even(s), even(s / r)] }
+    }
+    pub fn size(&self) -> [u32; 2] {
+        self.at(self.resolution)
+    }
+}
+
+/// What was changed about one part of a built-in set.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PartEdit {
+    /// The part's centre, when it was moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f32; 3]>,
+    /// Degrees it was turned by.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub yaw: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub hidden: bool,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -121,7 +195,78 @@ pub struct Scene {
     pub sounds: Vec<Cue>,
     pub effects: Vec<Effect>,
     pub props: Vec<Prop>,
+    /// Things built from parts for this scene.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<Object>,
     pub transition: Transition,
+}
+
+/// Something put together from parts: a cake, a car, a throne.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Object {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Where its origin stands: `[x, y, z]`, with y 0 on the floor.
+    pub at: [f32; 3],
+    #[serde(default)]
+    pub yaw: f32,
+    #[serde(default = "one")]
+    pub scale: f32,
+    /// People walk around it.
+    #[serde(default = "yes")]
+    pub solid: bool,
+    pub parts: Vec<Brick>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Form {
+    #[default]
+    Block,
+    Ball,
+    /// Stands upright: `size` is `[across, height, across]`.
+    Cylinder,
+    /// Slopes up towards +Z.
+    Wedge,
+}
+
+/// One part of an object, placed from the object's origin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Brick {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default)]
+    pub shape: Form,
+    /// Its centre.
+    pub at: [f32; 3],
+    pub size: [f32; 3],
+    /// Degrees around X, Y and Z.
+    #[serde(default, skip_serializing_if = "no_turn")]
+    pub turn: [f32; 3],
+    #[serde(default = "grey")]
+    pub color: [u8; 3],
+    /// An Enum.Material name.
+    #[serde(default = "plastic")]
+    pub material: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub transparency: f32,
+    /// How far it shines, in studs; 0 for not at all.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub light: f32,
+    /// Writing on its front (-Z) face.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+fn no_turn(t: &[f32; 3]) -> bool {
+    *t == [0.0; 3]
+}
+fn grey() -> [u8; 3] {
+    [163, 162, 165]
+}
+fn plastic() -> String {
+    "SmoothPlastic".into()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -332,5 +477,24 @@ impl Project {
     }
     pub fn animation(&self, id: u64) -> Option<&AnimationEntry> {
         self.animations.iter().find(|a| a.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames() {
+        let f = |a: &str, r| Frame { aspect: a.into(), resolution: r, fps: 30 };
+        assert_eq!(f("16:9", 1080).size(), [1920, 1080]);
+        assert_eq!(f("9:16", 1080).size(), [1080, 1920]);
+        assert_eq!(f("1:1", 720).size(), [720, 720]);
+        assert_eq!(f("21:9", 1080).size(), [2520, 1080]);
+        assert_eq!(f("4:5", 1080).size(), [1080, 1350]);
+        assert!(f("wide", 720).ratio().is_none() && f("1:9", 720).ratio().is_none());
+        // a project from before there was a format opens
+        let p: Project = serde_json::from_str("{\"title\":\"x\"}").unwrap();
+        assert_eq!(p.frame, Frame::default());
     }
 }
