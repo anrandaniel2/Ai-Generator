@@ -13,13 +13,13 @@ go() { # name
   p=$(adb shell pidof $app); echo "=== $1 pid $p"
   adb shell top -b -n 1 -H -p $p | head -20
   adb shell debuggerd -b $p > emu/$1-stacks.txt 2>&1
-  adb logcat -d --pid=$p | cut -c1-250 > emu/$1-log.txt; tail -25 emu/$1-log.txt
+  adb logcat -d --pid=$p | grep -v EGL_emul | cut -c1-250 > emu/$1-log.txt; tail -25 emu/$1-log.txt
 }
 adb install -r $1
 adb push tools/test-film.json /data/local/tmp/film.json
 adb shell "run-as $app sh -c 'mkdir -p files/projects/test-film; cat /data/local/tmp/film.json > files/projects/test-film/project.json'"
-anim 0; go debug-still
+
 anim 1; go debug-moving
 adb install -r $2
 anim 1; go release-moving
-anim 0; go release-still
+
