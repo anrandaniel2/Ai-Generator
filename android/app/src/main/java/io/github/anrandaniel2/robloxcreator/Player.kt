@@ -6,7 +6,6 @@ import android.view.SurfaceView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,12 +33,17 @@ private fun give(h: SurfaceHolder, w: Int, hh: Int): String? {
     return why?.message
 }
 
-/** The engine's picture. `size` is what it draws; the phone scales it. */
+/**
+ * The engine's picture. `size` is what it draws; the phone scales it. A new
+ * size changes the same surface: a view that is replaced leaves a gap in
+ * which the main thread waits for the engine.
+ */
 @Composable
 fun EngineView(s: Studio, width: Int, height: Int, modifier: Modifier, overlay: @Composable BoxScope.() -> Unit = {}) {
     Box(modifier.background(Color.Black), Alignment.Center) {
-        if (s.phase !in listOf("", "starting", "installing", "failed")) key(width, height) { AndroidView({ context ->
+        if (s.phase !in listOf("", "starting", "installing", "failed")) AndroidView({ context ->
             SurfaceView(context).apply {
+                Log.i("Reel", "a view for the picture, ${s.phase}")
                 holder.setFixedSize(width, height)
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(h: SurfaceHolder) = Unit
@@ -49,13 +53,14 @@ fun EngineView(s: Studio, width: Int, height: Int, modifier: Modifier, overlay: 
                     }
                     // Android takes the surface back when this returns.
                     override fun surfaceDestroyed(h: SurfaceHolder) {
+                        Log.i("Reel", "the picture's surface goes, ${s.phase}")
                         // (the next one may have taken its place already)
                         if (wanted === h) wanted = null
-                        runCatching { windows.submit { if (wanted == null) { Native.detach(); Log.i("Reel", "no picture") } }.get(3, TimeUnit.SECONDS) }
+                        runCatching { windows.submit { if (wanted == null) Native.detach() }.get(3, TimeUnit.SECONDS) }
                     }
                 })
             }
-        }, Modifier.fillMaxSize()) }
+        }, Modifier.fillMaxSize(), update = { it.holder.setFixedSize(width, height) })
         overlay()
     }
 }
