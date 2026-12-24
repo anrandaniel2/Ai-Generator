@@ -145,6 +145,6 @@ at=$(where "Open the sidebar"); (sleep 2; adb shell input tap $at; sleep 3; adb 
 adb shell screenrecord --time-limit 8 /sdcard/m.mp4; adb exec-out cat /sdcard/m.mp4 > emu/moving.mp4
 
 # What people get: the release build, over the other one.
-adb install -r "$2" && { adb shell am start -W -n $app/.MainActivity; sleep 25; shot release; alive release; tap "Open the sidebar" 2; tap "Test film" 4; tap "Rustudio" 4; gone "Setting up the film" 40; sleep 20; shot release-live; alive release-live; adb shell run-as $app true 2>&1 | head -1; }
+adb install -r "$2" && { adb shell am start -W -n $app/.MainActivity; sleep 25; shot release; alive release; tap "Open the sidebar" 2; tap "Test film" 4; tap "Rustudio" 4; gone "Setting up the film" 40; for i in 1 2 3; do sleep 20; shot release-live; done; alive release-live; adb shell run-as $app true 2>&1 | head -1; }
 echo "--- log"
 adb logcat -d | grep -iE "rustudio|reel|panick|FATAL|AndroidRuntime|DEBUG  *:" | grep -vE "legacy textures|WindowManager|ImeTracker|ziparchive|Downlevel" | tail -40 | cut -c1-260
