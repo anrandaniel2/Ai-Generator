@@ -175,6 +175,10 @@ impl Show {
             return None;
         }
         self.n += 1;
+        if built {
+            build["n"] = json!(self.n);
+        }
+        let rebuilt = build["cast"].as_array().into_iter().flatten().map(|c| &c["id"]).collect::<Vec<_>>();
         // A scene that only moved along the timeline keeps its sounds.
         let bare = |v: &Value| {
             let mut v = v.clone();
@@ -189,7 +193,7 @@ impl Show {
             })
             .collect();
         let news = if stuff == self.stuff { json!([]) } else { json!(stuff) };
-        let apply = json!({ "n": self.n, "stuff": news, "title": project.title, "clips": serde_json::from_str::<Value>(&clips).unwrap(), "scenes": list }).to_string();
+        let apply = json!({ "n": self.n, "rebuilt": rebuilt, "stuff": news, "title": project.title, "clips": serde_json::from_str::<Value>(&clips).unwrap(), "scenes": list }).to_string();
         (self.parts, self.props, self.cast, self.scenes, self.clips, self.title, self.stuff) = (parts, props, cast, scenes, clips, project.title.clone(), stuff);
         Some(Update { build: if built { build.to_string() } else { String::new() }, apply, n: self.n })
     }

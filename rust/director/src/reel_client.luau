@@ -111,6 +111,7 @@ local function join(m)
 			cloth = {},
 			lamps = {},
 			extra = {},
+			high = m:GetAttribute("ReelHigh"),
 			size = 1,
 			hidden = 0,
 		}
@@ -791,7 +792,7 @@ local function anchor(scene, aim, t)
 				local y = tall + ((seat + (actor and actor.sit or 1.5)) - tall) * sit
 				local run = moving(scene, nil, aim.c)
 				local by = run and Lib.moved(run, t) or Vector3.zero
-				return Vector3.new(x + scene.x, y + 1.35 * tall / 3, z) + by, Lib.facing(a.motion, t)
+				return Vector3.new(x + scene.x, y + (actor and actor.high and actor.high * actor.size or 1.35 * tall / 3), z) + by, Lib.facing(a.motion, t)
 			end
 		end
 	end
@@ -1446,8 +1447,13 @@ end)
 
 -- The film as it is now, from `live.rs`; a scene given as `same` hasn't
 -- changed.
+-- Since which change somebody has to have been built.
+local due = {}
 function shared.ReelApply(text)
 	local job = Http:JSONDecode(text)
+	for _, id in job.rebuilt do
+		due[id] = job.n
+	end
 	for id, c in job.clips do
 		clips[id] = c
 	end
@@ -1510,7 +1516,7 @@ function shared.ReelApply(text)
 		local late = os.clock() + 45
 		for _, s in scenes do
 			for _, a in s.actors do
-				while not actors[a.id] and os.clock() < late and fresh == job.n do
+				while (not actors[a.id] or (actors[a.id].model:GetAttribute("ReelN") or 0) < (due[a.id] or 0)) and os.clock() < late and fresh == job.n do
 					task.wait(0.05)
 				end
 				for _, c in a.clips do

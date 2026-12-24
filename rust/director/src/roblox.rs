@@ -275,8 +275,9 @@ pub fn search_models(http: &dyn Http, keyword: &str, limit: usize) -> Result<Vec
 
 /// The avatar catalogue, paid items too: what is for a slot, or bundles.
 pub fn search_catalog(http: &dyn Http, keyword: &str, place: (u32, u32)) -> Result<Vec<Value>, String> {
-    let url = format!("https://catalog.roblox.com/v1/search/items/details?Keyword={}&Category={}&Subcategory={}&Limit=30", encode(keyword), place.0, place.1);
-    let r = get(http, &url)?;
+    let ask = |v: u32| get(http, &format!("https://catalog.roblox.com/v{v}/search/items/details?Keyword={}&Category={}&Subcategory={}&Limit=30", encode(keyword), place.0, place.1));
+    // (each version of the address has a limit of its own)
+    let r = ask(1).or_else(|_| ask(2))?;
     Ok(r["data"].as_array().into_iter().flatten().map(found).collect())
 }
 

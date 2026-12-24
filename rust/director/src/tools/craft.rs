@@ -257,10 +257,12 @@ impl Studio {
         }
         // What Roblox won't hand over is missing on them: better said now.
         let refused: Vec<String> = std::thread::scope(|s| {
-            let jobs: Vec<_> = fresh.iter().map(|w| (w, self.assets.clone())).map(|(w, a)| s.spawn(move || a.fetch(w.id).err().map(|e| format!("'{}' ({}) can't be loaded ({e}) and won't be seen until it can; paid items and most of what players made need the user to be signed in", w.name, w.id)))).collect();
+            let jobs: Vec<_> = fresh.iter().map(|w| (w, self.assets.clone())).map(|(w, a)| s.spawn(move || a.fetch(w.id).err().map(|e| if w.name.is_empty() { format!("{} ({e})", w.id) } else { format!("{} ({})", w.name, w.id) }))).collect();
             jobs.into_iter().filter_map(|j| j.join().ok().flatten()).collect()
         });
-        notes.extend(refused);
+        if !refused.is_empty() {
+            notes.push(format!("Roblox doesn't hand these over, so they won't be seen until it does: {}. Paid items and most of what players made need the user to be signed in", refused.join(", ")));
+        }
         for w in fresh {
             c.look.items.retain(|o| o.id != w.id && !(o.slot == w.slot && (avatar::single(&w.slot) || w.slot == "hair")));
             if w.slot == "hair" && !c.look.without.iter().any(|x| x == "hair") {
@@ -352,16 +354,15 @@ impl Studio {
         let c = self.person(string(args, "character")?)?;
         let (c, notes) = if args["try"].is_object() { self.changed(c, &args["try"])? } else { (c, vec![]) };
         let tall = 5.2 * c.scale * c.look.build.get("height").copied().unwrap_or(1.0) * c.look.shape.get("legs").map_or(1.0, |v| 0.55 + 0.45 * v[1]);
-        let far = args["distance"].as_f64().map_or((tall * 1.75).max(3.0), |d| d as f32);
+        let far = args["distance"].as_f64().map_or((tall * 1.95).max(3.0), |d| d as f32);
         let mut p = self.project.clone();
         let id = c.id.clone();
         if let Some(o) = p.characters.iter_mut().find(|o| o.id == id) {
             *o = c.clone();
         }
-        // (first a moment for clothes to load)
         let shot = |i: usize, angle: f32, height: f32, distance: f32, subject: &str| Shot { start: i as f32, duration: 1.0, subject: subject.into(), angle, height, distance, fov: 45.0, ..Default::default() };
         let mut cameras: Vec<Shot> = [0.0, 45.0, 90.0, 180.0, 225.0].iter().enumerate().map(|(i, a)| shot(i, *a, 0.0, far, "eye")).collect();
-        cameras.push(shot(5, 12.0, 0.0, 3.2 * c.scale.max(0.5) * c.look.build.get("head").copied().unwrap_or(1.0).max(1.0), "eyes"));
+        cameras.push(shot(5, 14.0, 0.0, 3.4 * c.scale.max(0.5) * c.look.build.get("head").copied().unwrap_or(1.0).max(1.0), &id));
         let mark = |id: &str, y: f32| -> Result<Object, String> { parse(&json!({ "id": id, "at": [0.0, y, 0.0], "yaw": 180.0, "solid": false, "parts": [{ "at": [0, 0, 0], "size": [0.05, 0.05, 0.05], "transparency": 1.0 }] })) };
         let animations = match args["animation_id"].as_u64() {
             Some(a) => {
@@ -376,7 +377,7 @@ impl Studio {
             duration: 6.0,
             cast: vec![Placement { character: id, at: Spot::Point([0.0, 0.0]), facing: Some(Facing::Yaw(180.0)), face: None }],
             animations,
-            objects: vec![mark("eye", tall * 0.52)?, mark("eyes", tall * 0.87)?],
+            objects: vec![mark("eye", tall * 0.52)?],
             cameras,
             transition: Transition { enter: "cut".into(), exit: "cut".into(), seconds: 0.0 },
             ..Default::default()
@@ -656,7 +657,7 @@ mod tests {
         let mut s = studio(project());
         let r = s.call("dress_character", &json!({ "character": "leo", "wear": [{ "id": 7, "slot": "back", "scale": 2 }, { "id": 8, "slot": "hair" }], "make": [{ "ready": "cape", "color": [10, 20, 200], "scale": 1.2 }] })).unwrap().value;
         // (offline: they can't be loaded, which is said)
-        assert_eq!(r["notes"].as_array().unwrap().len(), 2, "{r}");
+        assert!(r["notes"][0].as_str().unwrap().contains("7 (offline), 8"), "{r}");
         let look = &s.project.character("leo").unwrap().look;
         assert_eq!((look.items[0].scale, look.made[0].scale, look.made[0].parts[0].color), ([2.0; 3], 1.2, [10, 20, 200]));
         assert_eq!(look.without, ["hair"]);

@@ -127,7 +127,9 @@ local function soles(model, root)
 	for p, cf in at do
 		low = math.min(low, cf.Position.Y - p.Size.Y / 2)
 	end
-	return low
+	local h = model:FindFirstChild("Head")
+	local head = h and at[h]
+	return low, head and head.Position.Y
 end
 
 local function grow(x, k)
@@ -176,7 +178,9 @@ local function shape(model, root, sizes)
 			grow(x, k)
 		end
 	end
-	model:SetAttribute("ReelLift", before - soles(model, root))
+	local after, high = soles(model, root)
+	model:SetAttribute("ReelLift", before - after)
+	model:SetAttribute("ReelHigh", high)
 end
 
 local part_of
@@ -213,8 +217,12 @@ local function finish(model, root, look)
 	-- Their own things fit the size they are.
 	local chest = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
 	local fit = chest and math.clamp(chest.Size.X / 2, 0.3, 6) or 1
+	local head = model:FindFirstChild("Head")
+	local brow = head and math.clamp(head.Size.Y / (model:FindFirstChild("Torso") and 1 or 1.2), 0.2, 8) or fit
+	local bodice = fit
 	for _, o in look.made do
 		local limb, on = Lib.hold(model, o.hold)
+		fit = limb == head and brow or bodice
 		if limb then
 			local m = Instance.new("Model")
 			m.Name = o.id
@@ -261,6 +269,8 @@ local function make(c, token)
 	d.HeightScale *= c.scale
 	d.WidthScale *= c.scale
 	d.DepthScale *= c.scale
+	-- (a child's head is large and a tall man's isn't; a giant's grows along)
+	d.HeadScale *= c.scale > 1.25 and c.scale / 1.25 or c.scale < 0.75 and c.scale / 0.75 or 1
 	local rig = Enum.HumanoidRigType[c.rig]
 	local ok, model = pcall(Players.CreateHumanoidModelFromDescription, Players, d, rig)
 	if not ok or not model then
@@ -293,6 +303,7 @@ local function make(c, token)
 	root.Anchored = true
 	model:PivotTo(CFrame.new(0, 3000, 0))
 	model:SetAttribute("ReelParts", #model:GetDescendants())
+	model:SetAttribute("ReelN", c.n or 0)
 	-- (while its look loaded, it may have been changed again or dropped)
 	if token and latest[c.id] ~= token then
 		model:Destroy()
@@ -474,10 +485,15 @@ function shared.ReelBuild(text)
 	for _, c in job.cast or {} do
 		local token = {}
 		latest[c.id] = token
+		c.n = job.n
 		task.spawn(function()
 			local ok, e = pcall(make, c, token)
 			if not ok then
 				warn("Reel: " .. c.id .. ": " .. tostring(e))
+				local old = actors:FindFirstChild(c.id)
+				if old then
+					old:SetAttribute("ReelN", c.n)
+				end
 			end
 		end)
 	end
