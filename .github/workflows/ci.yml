@@ -2,7 +2,6 @@ name: ci
 on:
   push:
     branches: [main, "arena/**"]
-    paths-ignore: [tools/probe.sh, .github/workflows/probe.yml]
   pull_request:
 # A job that takes long finishes for the commit it began with; the newest one waits for it.
 permissions:

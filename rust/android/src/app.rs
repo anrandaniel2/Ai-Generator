@@ -229,7 +229,6 @@ impl Live {
             self.busy.store(true, Ordering::SeqCst);
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine.show(&project, &lib, &dir.join("projects").join(id), false))).unwrap_or_else(|_| Err("the change couldn't be shown".into()));
             self.busy.store(false, Ordering::SeqCst);
-            log::info!("reel: shown {:?}, {:?}", r, engine.state().phase);
             *lock(&self.note) = r.err().unwrap_or_default();
             let mut v = lock(&engine.view);
             if let Some((scene, id)) = attend {
@@ -958,7 +957,6 @@ impl App {
             // With their pictures, which the director's own tool leaves out.
             "textures.search" => json!(textures::search(&*self.http, a["text"].as_str().unwrap_or(""), 60)?),
             "engine.close" => {
-                log::info!("reel: closed");
                 self.live_off()?.close();
                 Value::Null
             }
