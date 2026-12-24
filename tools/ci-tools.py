@@ -35,7 +35,7 @@ capes = tool("search_catalog", query="red cape", kind="back", limit=6)
 bodies = tool("search_catalog", query="knight", kind="body", limit=4)
 wear = [dict(id=1365767)] + [dict(id=c["id"]) for c in capes.get("results", [])[:1]]
 tool("preview_character", character="leo", **{"try": dict(wear=wear, make=[dict(ready="wings"), dict(ready="halo")])})
-if bodies.get("results"):
+if (bodies.get("results") or [{}])[0].get("bundle"):
     tool("preview_character", character="leo", **{"try": dict(bundles=[bodies["results"][0]["id"]])})
 tool("dress_character", character="leo", wear=[dict(id=1365767)], make=[dict(ready="cape", color=[176, 24, 36]), dict(ready="belt"), dict(ready="sword"), dict(ready="shield")])
 tool("preview_character", character="leo", animation_id=507777826)

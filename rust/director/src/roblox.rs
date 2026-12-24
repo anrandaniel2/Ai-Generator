@@ -274,11 +274,14 @@ pub fn search_models(http: &dyn Http, keyword: &str, limit: usize) -> Result<Vec
 }
 
 /// The avatar catalogue, paid items too: what is for a slot, or bundles.
-pub fn search_catalog(http: &dyn Http, keyword: &str, place: (u32, u32)) -> Result<Vec<Value>, String> {
-    let ask = |v: u32| get(http, &format!("https://catalog.roblox.com/v{v}/search/items/details?Keyword={}&Category={}&Subcategory={}&Limit=30", encode(keyword), place.0, place.1));
-    // (each version of the address has a limit of its own)
-    let r = ask(1).or_else(|_| ask(2))?;
-    Ok(r["data"].as_array().into_iter().flatten().map(found).collect())
+pub fn search_catalog(http: &dyn Http, keyword: &str, kind: &str, place: (u32, u32)) -> Result<Vec<Value>, String> {
+    const AT: &str = "https://catalog.roblox.com";
+    let read = |r: Value| -> Vec<Value> { r["data"].as_array().into_iter().flatten().map(found).filter(|v| if crate::avatar::slot(kind).is_some() { v["slot"] == kind } else { v["bundle"] == true }).collect() };
+    match get(http, &format!("{AT}/v1/search/items/details?Keyword={}&Category={}&Subcategory={}&Limit=30", encode(keyword), place.0, place.1)) {
+        Ok(r) => Ok(read(r)),
+        // The newer address has a limit of its own, but doesn't know kinds.
+        Err(e) => get(http, &format!("{AT}/v2/search/items/details?Keyword={}&Limit=120", encode(&format!("{keyword} {}", kind.replace('_', " "))))).ok().map(read).filter(|l| !l.is_empty()).ok_or(e),
+    }
 }
 
 fn found(d: &Value) -> Value {
@@ -312,6 +315,29 @@ mod tests {
     use crate::model::Rig;
     use rbx_dom_weak::{types::ContentId, InstanceBuilder, WeakDom};
     use std::sync::Arc;
+
+    #[test]
+    fn the_catalogue_is_searched_by_kind() {
+        struct Shop;
+        impl Http for Shop {
+            fn get(&self, url: &str) -> Result<crate::net::Response, String> {
+                let old = url.contains("/v1/");
+                let list = serde_json::json!({ "data": [
+                    { "id": 1, "itemType": "Asset", "assetType": 46, "name": "Red Cape", "price": 140, "creatorName": "A" },
+                    { "id": 2, "itemType": "Asset", "assetType": 8, "name": "Red Hat" },
+                    { "id": 3, "itemType": "Bundle", "name": "Red Knight", "price": 300, "bundledItems": [{ "id": 9, "type": "Asset", "assetType": 27 }, { "id": 8, "type": "UserOutfit" }] }
+                ] });
+                Ok(crate::net::Response { status: if old && url.contains("Subcategory=37") { 404 } else { 200 }, body: list.to_string().into_bytes(), ..Default::default() })
+            }
+            fn post(&self, _: &str, _: &[(&str, &str)], _: &Value) -> Result<crate::net::Response, String> {
+                Err("offline".into())
+            }
+        }
+        let capes = search_catalog(&Shop, "red", "back", (11, 25)).unwrap();
+        assert_eq!((capes.len(), &capes[0]["price"], &capes[0]["slot"]), (1, &serde_json::json!(140), &serde_json::json!("back")));
+        let bodies = search_catalog(&Shop, "red", "body", (18, 37)).unwrap();
+        assert_eq!((bodies.len(), &bodies[0]["has"]), (1, &serde_json::json!(["torso"])));
+    }
 
     struct Shelf;
     impl Assets for Shelf {

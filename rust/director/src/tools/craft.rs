@@ -110,8 +110,8 @@ pub(super) fn try_on_schema() -> Value {
 }
 
 pub(super) fn catalog_schema() -> Value {
-    let kinds: Vec<&str> = avatar::SLOTS.iter().filter(|s| s.3 .0 > 0).map(|s| s.0).chain(avatar::BUNDLES.iter().map(|b| b.0)).collect();
-    let about = avatar::SLOTS.iter().filter(|s| s.3 .0 > 0).map(|s| (s.0, s.4)).chain(avatar::BUNDLES.iter().map(|b| (b.0, b.2))).map(|(k, a)| format!("{k}: {a}")).collect::<Vec<_>>().join("; ");
+    let kinds: Vec<&str> = avatar::SLOTS.iter().filter(|s| s.3 .0 > 0 && !s.0.ends_with("_shoe")).map(|s| s.0).chain(avatar::BUNDLES.iter().map(|b| b.0)).collect();
+    let about = avatar::SLOTS.iter().filter(|s| s.3 .0 > 0 && !s.0.ends_with("_shoe")).map(|s| (s.0, s.4)).chain(avatar::BUNDLES.iter().map(|b| (b.0, b.2))).map(|(k, a)| format!("{k}: {a}")).collect::<Vec<_>>().join("; ");
     object(&["query", "kind"], json!({
         "query": { "type": "string" }, "kind": { "type": "string", "enum": kinds, "description": about },
         "max_price": { "type": "integer", "minimum": 0, "description": "In Robux; nothing is ever bought" }, "limit": { "type": "integer", "minimum": 1, "maximum": 30 }
@@ -343,7 +343,7 @@ impl Studio {
         let place = avatar::slot(kind).map(|s| s.3).or_else(|| avatar::BUNDLES.iter().find(|b| b.0 == kind).map(|b| b.1)).filter(|p| p.0 > 0).ok_or_else(|| format!("'{kind}' can't be searched for"))?;
         let most = args["max_price"].as_u64().unwrap_or(u64::MAX);
         let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 30) as usize;
-        let mut found = roblox::search_catalog(&*self.http, string(args, "query")?, place)?;
+        let mut found = roblox::search_catalog(&*self.http, string(args, "query")?, kind, place)?;
         found.retain(|f| f["price"].as_u64().unwrap_or(0) <= most);
         found.truncate(limit);
         Ok(if found.is_empty() { json!({ "results": [], "hint": "Try fewer or plainer words, or another kind" }) } else { json!({ "results": found }) }.into())
